@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pop Picker</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <button id="soundToggle" class="sound" aria-pressed="true" title="Sound on/off">🔊</button>
+  <button id="settingsBtn" class="sound gear" title="Settings" aria-label="Settings">⚙️</button>
+
+  <!-- SCREEN 1: LOG-IN -->
+  <main id="screen-login" class="screen active">
+    <div class="card">
+      <h1>🎈 Pop Picker</h1>
+      <p class="sub">Pick students at random, one balloon at a time.</p>
+      <label for="email">School email</label>
+      <input id="email" type="email" placeholder="teacher@school.edu" autocomplete="email">
+      <label for="password">Password</label>
+      <input id="password" type="password" placeholder="Choose any password" autocomplete="current-password">
+      <p id="loginError" class="error" role="alert"></p>
+      <button id="signInBtn" class="btn coral">Sign in</button>
+      <button id="guestBtn" class="btn ghost">Continue as guest</button>
+    </div>
+  </main>
+
+  <!-- SCREEN 2: CLASS SELECT -->
+  <main id="screen-classes" class="screen">
+    <div class="card wide">
+      <header class="bar">
+        <h2>My classes</h2>
+        <button id="signOutBtn" class="link">Sign out</button>
+      </header>
+      <ul id="classList" class="class-list"></ul>
+      <p id="noClasses" class="sub hidden">No classes yet. Create your first one.</p>
+      <button id="newClassBtn" class="btn mint">+ Create new class</button>
+      <button id="historyBtn" class="btn ghost">History</button>
+      <button id="questionsBtn" class="btn ghost">Question Management</button>
+    </div>
+  </main>
+
+  <!-- SCREEN 3: SETUP -->
+  <main id="screen-setup" class="screen">
+    <div class="card wide">
+      <header class="bar">
+        <h2 id="setupTitle">New class</h2>
+        <button id="setupBack" class="link">Back</button>
+      </header>
+      <label for="className">Class name</label>
+      <input id="className" type="text" placeholder="Math 101">
+      <label for="nameInput">Add participants</label>
+      <div class="add-row">
+        <input id="nameInput" type="text" placeholder="Type a name, or paste several separated by commas" autocomplete="off">
+        <button id="addNameBtn" class="btn mint small">Add</button>
+      </div>
+      <p id="count" class="count">0 participants</p>
+      <ul id="nameList" class="name-list"></ul>
+      <p id="setupError" class="error" role="alert"></p>
+      <button id="inflateBtn" class="btn coral">Inflate balloons</button>
+    </div>
+  </main>
+
+  <!-- SCREEN 4: BALLOON GAME -->
+  <main id="screen-game" class="screen">
+    <header class="game-bar">
+      <button id="gameBack" class="link">← Classes</button>
+      <strong id="gameClass">Class</strong>
+      <span id="remaining" class="pill"></span>
+    </header>
+    <div class="modes" role="group" aria-label="Game mode">
+      <button class="mode-btn" data-mode="manual" aria-pressed="true">Manual</button>
+      <button class="mode-btn" data-mode="auto" aria-pressed="false">Automatic</button>
+    </div>
+    <div class="modes">
+      <button id="challengeBtn" class="chip-btn" aria-pressed="false">Pick a Number, Answer a Question</button>
+      <button id="manageQBtn" class="chip-btn">Question Management</button>
+    </div>
+    <div class="stats">
+      <div><b id="statTotal">0</b><span>Total Balloons</span></div>
+      <div><b id="statPopped">0</b><span>Popped Balloons</span></div>
+      <div><b id="statLeft">0</b><span>Remaining Balloons</span></div>
+    </div>
+    <div class="bar-track" role="progressbar" aria-label="Balloons remaining"><div id="barFill" class="bar-fill"></div></div>
+    <p class="hint" id="hint">Choose a mode, then press Start Game.</p>
+    <details id="peoplePanel" class="people">
+      <summary id="peopleSummary">Participants</summary>
+      <div class="people-cols">
+        <div><h3 id="activeTitle">Active (0)</h3><ul id="activeList"></ul></div>
+        <div><h3 id="doneTitle">Completed (0)</h3><ul id="doneList"></ul><p id="noneDone" class="sub">No one has finished a turn yet.</p></div>
+      </div>
+      <button id="newSessionBtn" class="btn ghost small">Start new session</button>
+    </details>
+    <div id="allDone" class="all-done hidden">
+      <h3>🎉 No more participants!</h3>
+      <p>Everyone has had a turn. Start a new session to play again.</p>
+      <button id="allDoneReset" class="btn coral small">Start new session</button>
+    </div>
+    <div id="sky" class="sky"></div>
+    <footer class="game-foot">
+      <button id="startBtn" class="btn coral small">Start Game</button>
+      <button id="pauseBtn" class="btn mint small" disabled>Pause Game</button>
+      <button id="resetBtn" class="btn ghost small">Restart Game</button>
+      <button id="editBtn" class="btn ghost small">Edit names</button>
+    </footer>
+  </main>
+
+  <!-- SCREEN 5: HISTORY -->
+  <main id="screen-history" class="screen">
+    <div class="card wide">
+      <header class="bar">
+        <h2>History</h2>
+        <button id="historyBack" class="link">Back to Home</button>
+      </header>
+      <ul id="historyList" class="hist-list"></ul>
+      <p id="noHistory" class="sub hidden">No selections yet. Play a round to start your history.</p>
+      <button id="clearHistoryBtn" class="btn ghost">Clear history</button>
+    </div>
+  </main>
+
+  <!-- SCREEN 6: QUESTION MANAGEMENT -->
+  <main id="screen-questions" class="screen">
+    <div class="card wide">
+      <header class="bar">
+        <h2>Question Management</h2>
+        <button id="qBack" class="link">Back</button>
+      </header>
+      <p class="sub">Write one question for each number. The selected participant picks a number and answers only that question.</p>
+      <div class="q-block">
+        <label for="q1"><span class="q-num">1</span> Question for Number 1</label>
+        <textarea id="q1" rows="2" placeholder="Type the question for number 1"></textarea>
+        <label for="a1">Correct answer (optional)</label>
+        <input id="a1" type="text" placeholder="Leave empty if there is no set answer">
+      </div>
+      <div class="q-block">
+        <label for="q2"><span class="q-num">2</span> Question for Number 2</label>
+        <textarea id="q2" rows="2" placeholder="Type the question for number 2"></textarea>
+        <label for="a2">Correct answer (optional)</label>
+        <input id="a2" type="text" placeholder="Leave empty if there is no set answer">
+      </div>
+      <div class="q-block">
+        <label for="q3"><span class="q-num">3</span> Question for Number 3</label>
+        <textarea id="q3" rows="2" placeholder="Type the question for number 3"></textarea>
+        <label for="a3">Correct answer (optional)</label>
+        <input id="a3" type="text" placeholder="Leave empty if there is no set answer">
+      </div>
+      <label for="qSeconds">Time to answer (seconds, 0 for no timer)</label>
+      <input id="qSeconds" type="number" min="0" max="300" value="30">
+      <p id="qMsg" class="error" role="alert"></p>
+      <div class="row">
+        <button id="qPreviewBtn" class="btn ghost">Preview</button>
+        <button id="qSaveBtn" class="btn mint">Save questions</button>
+      </div>
+      <div id="qPreview" class="q-preview hidden"></div>
+    </div>
+  </main>
+
+  <!-- SCREEN 7: PICK A NUMBER / ANSWER -->
+  <main id="screen-pick" class="screen">
+    <div class="card wide pick-card">
+      <p class="cheer" id="pickWho"></p>
+      <div id="pickStage">
+        <div class="numbers">
+          <button class="num-card" data-n="1" aria-label="Pick number 1">1</button>
+          <button class="num-card" data-n="2" aria-label="Pick number 2">2</button>
+          <button class="num-card" data-n="3" aria-label="Pick number 3">3</button>
+        </div>
+        <p class="sub">Choose one number. Your choice is final!</p>
+      </div>
+      <div id="qStage" class="hidden">
+        <p class="q-badge">You picked Number <b id="qNum"></b></p>
+        <h2 id="qText" class="q-text"></h2>
+        <div id="timerWrap" class="timer hidden"><div id="timerFill"></div><span id="timerText"></span></div>
+        <div id="answerBox" class="answer hidden"><strong>Answer:</strong> <span id="answerText"></span></div>
+        <div class="reveal-actions">
+          <button id="showAnswerBtn" class="btn coral hidden">Show Answer</button>
+          <button id="nextRoundBtn" class="btn mint">Next Round</button>
+          <button id="pickHomeBtn" class="btn ghost">Back to Home</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- WINNER ANNOUNCEMENT -->
+  <div id="reveal" class="reveal hidden" role="dialog" aria-live="polite">
+    <div id="confetti" class="confetti"></div>
+    <div class="reveal-box">
+      <p class="cheer" id="cheer">🎉 Selected Person 🎉</p>
+      <h2 id="winner"></h2>
+      <p class="congrats">Congratulations! You Have Been Selected!</p>
+      <div class="reveal-actions">
+        <button id="pickNumBtn" class="btn coral hidden">Pick a Number</button>
+        <button id="newRoundBtn" class="btn mint">Play Again</button>
+        <button id="closeBtn" class="btn ghost">Back to Home</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SETTINGS -->
+  <div id="settings" class="reveal hidden" role="dialog" aria-label="Settings">
+    <div class="reveal-box settings-box">
+      <h2>Settings</h2>
+      <label for="musicVol">Music volume</label>
+      <input id="musicVol" type="range" min="0" max="100">
+      <label for="sfxVol">Sound effects volume</label>
+      <input id="sfxVol" type="range" min="0" max="100">
+      <button id="muteBtn" class="btn ghost">Mute all sounds</button>
+      <button id="settingsClose" class="btn mint">Done</button>
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
