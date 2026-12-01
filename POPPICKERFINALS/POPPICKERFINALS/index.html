@@ -3,386 +3,216 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Pop Picker — Live Classroom Game</title>
+  <title>Pop Picker</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=3">
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 
-  <!-- PERSISTENT TOP BAR (shown once signed in; never overlaps game controls) -->
-  <header id="appHeader" class="app-header hidden">
-    <div class="header-left">
-      <span class="brand">🎈 Pop Picker</span>
-      <span id="headerRoleBadge" class="role-badge hidden"></span>
-      <span id="headerUserName" class="user-name"></span>
-    </div>
-    <div class="header-right">
-      <div id="teacherAudioControls" class="audio-controls hidden">
-        <button id="soundToggle" class="icon-btn" aria-pressed="true" title="Mute / Unmute Sound" aria-label="Toggle sound">🔊</button>
-        <button id="settingsBtn" class="icon-btn" title="Audio Settings" aria-label="Audio settings">⚙️</button>
-      </div>
-      <button id="switchRoleBtn" class="header-link hidden">Switch Role</button>
-      <button id="signOutBtn" class="header-link">Sign Out</button>
-    </div>
-  </header>
+  <button id="soundToggle" class="sound" aria-pressed="true" title="Sound on/off">🔊</button>
+  <button id="settingsBtn" class="sound gear" title="Settings" aria-label="Settings">⚙️</button>
 
-  <!-- TOAST NOTIFICATIONS -->
-  <div id="toastBox" class="toast-box" aria-live="polite"></div>
-
-  <!-- SCREEN 1: GOOGLE LOGIN ONLY -->
+  <!-- SCREEN 1: LOG-IN -->
   <main id="screen-login" class="screen active">
-    <div class="card login-card">
-      <div class="hero-balloon" aria-hidden="true">🎈</div>
-      <h1>Pop Picker</h1>
-      <p class="sub">Real-time classroom balloon picker for teachers and students.</p>
-
-      <button id="googleLoginBtn" class="btn google-btn" type="button">
-        <svg class="google-logo" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-          <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.46a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.55-5.17 3.55-8.65z"/>
-          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.94-2.91l-3.88-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.94H1.28v3.1A12 12 0 0 0 12 24z"/>
-          <path fill="#FBBC05" d="M5.29 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.28a12 12 0 0 0 0 10.8l4.01-3.1z"/>
-          <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.6l4.01 3.1c.94-2.83 3.59-4.94 6.71-4.94z"/>
-        </svg>
-        <span>Continue with Google</span>
-      </button>
-
-      <div id="configNotice" class="notice-banner hidden" role="status">
-        <strong>Supabase Setup Needed:</strong> Open <code>config.js</code> and replace
-        <code>YOUR_SUPABASE_URL</code> and <code>YOUR_SUPABASE_ANON_KEY</code> with your Supabase project credentials.
-        See <code>SETUP.md</code> for the 3-minute setup checklist.
-      </div>
-
+    <div class="card">
+      <h1>🎈 Pop Picker</h1>
+      <p class="sub">Pick students at random, one balloon at a time.</p>
+      <label for="email">School email</label>
+      <input id="email" type="email" placeholder="teacher@school.edu" autocomplete="email">
+      <label for="password">Password</label>
+      <input id="password" type="password" placeholder="Choose any password" autocomplete="current-password">
       <p id="loginError" class="error" role="alert"></p>
-      <p class="login-foot">Sign in with your Google account to host a class or join with a Class Code.</p>
+      <button id="signInBtn" class="btn coral">Sign in</button>
+      <button id="guestBtn" class="btn ghost">Continue as guest</button>
     </div>
   </main>
 
-  <!-- SCREEN 2: ROLE SELECTION -->
-  <main id="screen-role" class="screen">
-    <div class="card wide role-card">
-      <h1>Choose Your Role</h1>
-      <p id="roleWelcome" class="sub">Welcome! How are you joining today?</p>
-      <div class="role-grid">
-        <button id="chooseTeacherBtn" class="role-choice teacher-choice" type="button">
-          <span class="role-emoji" aria-hidden="true">🧑‍🏫</span>
-          <strong>I'm a Teacher</strong>
-          <small>Host a Class — Create a live room, share a Class Code, and pop balloons on the main screen.</small>
-        </button>
-        <button id="chooseStudentBtn" class="role-choice student-choice" type="button">
-          <span class="role-emoji" aria-hidden="true">🎓</span>
-          <strong>I'm a Student</strong>
-          <small>Join a Class — Enter your teacher's Class Code and your name to join the live round.</small>
-        </button>
-      </div>
-      <p id="roleError" class="error" role="alert"></p>
-    </div>
-  </main>
-
-  <!-- SCREEN 3A-1: TEACHER LOBBY (CREATE / RESUME CLASS) -->
-  <main id="screen-teacher-lobby" class="screen">
+  <!-- SCREEN 2: CLASS SELECT -->
+  <main id="screen-classes" class="screen">
     <div class="card wide">
       <header class="bar">
-        <h2>Teacher Dashboard</h2>
-        <button id="lobbyQuestionsBtn" class="btn ghost small" type="button">Default Questions</button>
+        <h2>My classes</h2>
+        <button id="signOutBtn" class="link">Sign out</button>
       </header>
-      <p class="sub left">Start a new live classroom room or resume an active class.</p>
-
-      <div class="create-box">
-        <label for="newClassName">Class name</label>
-        <div class="add-row">
-          <input id="newClassName" type="text" maxlength="50" placeholder="e.g. Math 101 — Period 2" autocomplete="off">
-          <button id="createClassBtn" class="btn coral small" type="button">+ Create Class</button>
-        </div>
-        <p id="lobbyError" class="error" role="alert"></p>
-      </div>
-
-      <div class="section-head">
-        <h3>Active Classes</h3>
-        <span id="activeClassCount" class="pill subtle">0</span>
-      </div>
-      <ul id="activeClassList" class="class-list"></ul>
-      <p id="noActiveClasses" class="sub empty-note">No active classes yet. Create one above to generate a Class Code.</p>
+      <ul id="classList" class="class-list"></ul>
+      <p id="noClasses" class="sub hidden">No classes yet. Create your first one.</p>
+      <button id="newClassBtn" class="btn mint">+ Create new class</button>
+      <button id="historyBtn" class="btn ghost">History</button>
+      <button id="questionsBtn" class="btn ghost">Question Management</button>
     </div>
   </main>
 
-  <!-- SCREEN 3A-2: TEACHER HOST & LIVE GAME -->
-  <main id="screen-teacher-game" class="screen screen-full">
-    <!-- Top Class Info & Action Bar -->
-    <section class="host-topbar">
-      <div class="host-title-group">
-        <button id="hostBackLobbyBtn" class="link" type="button">← My Classes</button>
-        <h2 id="hostClassName">Pop Picker Class</h2>
-        <span id="hostConnStatus" class="conn-pill">● Live</span>
-      </div>
-
-      <div class="code-banner">
-        <span class="code-label">CLASS CODE</span>
-        <strong id="hostClassCode" class="code-value">------</strong>
-        <button id="copyCodeBtn" class="btn sun small" type="button">Copy Code</button>
-      </div>
-
-      <div class="host-quick-actions">
-        <button id="lockClassBtn" class="chip-btn" type="button" aria-pressed="false">🔓 Class Open</button>
-        <button id="hostManageQBtn" class="chip-btn" type="button">❓ Questions</button>
-        <button id="hostHistoryBtn" class="chip-btn" type="button">📜 History</button>
-        <button id="endClassBtn" class="chip-btn danger-chip" type="button">End Class</button>
-      </div>
-    </section>
-
-    <!-- Main Split Layout: Balloon Stage + Live Roster Sidebar -->
-    <div class="teacher-layout">
-      <!-- Left / Primary Stage -->
-      <section class="stage-column">
-        <div class="stage-toolbar">
-          <div class="stats">
-            <div><b id="statTotal">0</b><span>Joined</span></div>
-            <div><b id="statLeft">0</b><span>Ready</span></div>
-            <div><b id="statPopped">0</b><span>Picked</span></div>
-          </div>
-
-          <div class="mode-group">
-            <div class="segmented" role="group" aria-label="Pop mode">
-              <button class="mode-btn" data-mode="quick" aria-pressed="true" type="button">Quick Pop</button>
-              <button class="mode-btn" data-mode="countdown" aria-pressed="false" type="button">Countdown Pop</button>
-            </div>
-            <button id="challengeToggleBtn" class="chip-btn" aria-pressed="true" type="button">🎯 3-Question Challenge: ON</button>
-            <button id="bgmToggleBtn" class="chip-btn" aria-pressed="false" type="button">🎵 Music: OFF</button>
-          </div>
-        </div>
-
-        <div class="bar-track" role="progressbar" aria-label="Unpicked students remaining">
-          <div id="barFill" class="bar-fill"></div>
-        </div>
-
-        <p id="hostHint" class="hint">Share the Class Code so students can join. Balloons appear automatically!</p>
-
-        <div id="allPickedBanner" class="all-done hidden">
-          <h3>🎉 Everyone has had a turn!</h3>
-          <p>Reset the pool to re-inflate all student balloons for a fresh round.</p>
-          <button id="allPickedResetBtn" class="btn coral small" type="button">Reset Pool</button>
-        </div>
-
-        <div id="teacherSky" class="sky" aria-label="Live classroom balloons"></div>
-
-        <footer class="game-foot">
-          <button id="popRandomBtn" class="btn coral" type="button" disabled>🎈 Pop / Pick Random Student</button>
-          <button id="pauseBtn" class="btn mint small hidden" type="button">Pause</button>
-          <button id="resetPoolBtn" class="btn ghost small" type="button">🔄 Reset Pool</button>
-        </footer>
-      </section>
-
-      <!-- Right Sidebar: Live Student Roster -->
-      <aside class="roster-column">
-        <div class="roster-card">
-          <div class="section-head">
-            <h3>Live Roster</h3>
-            <span id="rosterBadge" class="pill subtle">0 students</span>
-          </div>
-
-          <form id="addGuestForm" class="add-guest-row">
-            <input id="guestNameInput" type="text" maxlength="40" placeholder="Add guest (no phone)..." autocomplete="off">
-            <button id="addGuestBtn" class="btn mint small" type="submit">+ Guest</button>
-          </form>
-          <p id="guestError" class="error compact" role="alert"></p>
-
-          <div class="roster-scroll">
-            <div class="roster-group">
-              <h4 id="readyRosterTitle">Ready to Pick (0)</h4>
-              <ul id="readyRosterList" class="roster-list"></ul>
-              <p id="emptyReadyNote" class="empty-note">Waiting for students to join with the code...</p>
-            </div>
-
-            <div class="roster-group">
-              <h4 id="pickedRosterTitle">Already Picked (0)</h4>
-              <ul id="pickedRosterList" class="roster-list picked-list"></ul>
-              <p id="emptyPickedNote" class="empty-note">No one picked yet this round.</p>
-            </div>
-          </div>
-        </div>
-      </aside>
-    </div>
-  </main>
-
-  <!-- SCREEN 3B-1: STUDENT JOIN SCREEN -->
-  <main id="screen-student-join" class="screen">
-    <div class="card join-card">
-      <div class="hero-balloon small-hero" aria-hidden="true">🎓</div>
-      <h1>Join a Class</h1>
-      <p class="sub">Enter the 6-character code shown on your teacher's screen.</p>
-
-      <div id="studentNotice" class="notice-banner hidden" role="status"></div>
-
-      <form id="studentJoinForm" novalidate>
-        <label for="joinCodeInput">Class Code</label>
-        <input id="joinCodeInput" class="code-input" type="text" maxlength="6" placeholder="ABC234" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
-
-        <label for="joinNameInput">Your Name</label>
-        <input id="joinNameInput" type="text" maxlength="40" placeholder="Your display name" autocomplete="name" required>
-
-        <p id="joinError" class="error" role="alert"></p>
-        <button id="joinClassBtn" class="btn mint" type="submit">Join Class</button>
-      </form>
-    </div>
-  </main>
-
-  <!-- SCREEN 3B-2: STUDENT LIVE PLAYER VIEW (MOBILE-FIRST, ZERO HOST CONTROLS) -->
-  <main id="screen-student-live" class="screen screen-full">
-    <div class="student-shell">
-      <header class="student-topbar">
-        <div class="student-room-meta">
-          <strong id="studentClassName">Pop Picker Class</strong>
-          <div class="student-badges">
-            <span class="pill code-mini">Code: <b id="studentClassCode">------</b></span>
-            <span id="studentConnStatus" class="conn-pill">● Live</span>
-          </div>
-        </div>
-        <button id="leaveClassBtn" class="btn ghost small" type="button">Leave Class</button>
+  <!-- SCREEN 3: SETUP -->
+  <main id="screen-setup" class="screen">
+    <div class="card wide">
+      <header class="bar">
+        <h2 id="setupTitle">New class</h2>
+        <button id="setupBack" class="link">Back</button>
       </header>
-
-      <div id="studentStatusBanner" class="student-status-card">
-        <span class="status-icon" id="studentStatusIcon" aria-hidden="true">🎈</span>
-        <div>
-          <strong id="studentStatusTitle">You're in!</strong>
-          <p id="studentStatusSub">Waiting for teacher to pop a balloon...</p>
-        </div>
+      <label for="className">Class name</label>
+      <input id="className" type="text" placeholder="Math 101">
+      <label for="nameInput">Add participants</label>
+      <div class="add-row">
+        <input id="nameInput" type="text" placeholder="Type a name, or paste several separated by commas" autocomplete="off">
+        <button id="addNameBtn" class="btn mint small">Add</button>
       </div>
-
-      <!-- Synced Live Last Picked / Active Question Card (when another student is picked) -->
-      <section id="studentLiveUpdateCard" class="student-update-card hidden">
-        <p class="cheer compact" id="studentUpdateLabel">🎉 Picked Student</p>
-        <h2 id="studentUpdateWinner"></h2>
-        <div id="studentSyncedChallenge" class="synced-challenge hidden">
-          <p id="studentSyncedBadge" class="q-badge"></p>
-          <p id="studentSyncedQuestion" class="q-text compact-q"></p>
-          <div id="studentSyncedTimerWrap" class="timer hidden">
-            <div id="studentSyncedTimerFill" class="timer-fill"></div>
-            <span id="studentSyncedTimerText" class="timer-text"></span>
-          </div>
-          <div id="studentSyncedAnswer" class="answer hidden">
-            <strong>Answer:</strong> <span id="studentSyncedAnswerText"></span>
-          </div>
-        </div>
-      </section>
-
-      <!-- Synced Live Balloon Sky (View-only for students) -->
-      <div class="student-sky-wrap">
-        <div class="student-sky-head">
-          <span>Classroom Balloons</span>
-          <span id="studentCounts" class="pill subtle">0 left</span>
-        </div>
-        <div id="studentSky" class="sky student-sky locked" aria-label="Classroom balloons preview"></div>
-      </div>
+      <p id="count" class="count">0 participants</p>
+      <ul id="nameList" class="name-list"></ul>
+      <p id="setupError" class="error" role="alert"></p>
+      <button id="inflateBtn" class="btn coral">Inflate balloons</button>
     </div>
   </main>
 
-  <!-- MODAL: WINNER REVEAL & 3-QUESTION CHALLENGE (Teacher & Picked Student) -->
-  <div id="revealModal" class="modal hidden" role="dialog" aria-modal="true" aria-live="polite">
-    <div id="confetti" class="confetti"></div>
-    <div class="modal-box reveal-box">
-      <p class="cheer" id="revealCheer">🎉 Selected Student 🎉</p>
-      <h2 id="revealWinner"></h2>
-      <p class="congrats" id="revealSubtitle">Congratulations! You have been selected!</p>
-
-      <!-- Stage A: Pick a Number (1, 2, 3) -->
-      <div id="challengePickStage" class="challenge-stage hidden">
-        <p class="stage-prompt" id="challengePickPrompt">Pick a number to reveal your question!</p>
-        <div class="numbers">
-          <button class="num-card" data-n="1" type="button" aria-label="Pick number 1">1</button>
-          <button class="num-card" data-n="2" type="button" aria-label="Pick number 2">2</button>
-          <button class="num-card" data-n="3" type="button" aria-label="Pick number 3">3</button>
-        </div>
-        <p class="sub compact" id="challengePickHint">Your choice is final and syncs to everyone's screen!</p>
-      </div>
-
-      <!-- Stage B: Revealed Question + Countdown -->
-      <div id="challengeQuestionStage" class="challenge-stage hidden">
-        <p class="q-badge">Number <b id="qNum">1</b></p>
-        <h3 id="qText" class="q-text"></h3>
-        <div id="timerWrap" class="timer hidden">
-          <div id="timerFill" class="timer-fill"></div>
-          <span id="timerText" class="timer-text"></span>
-        </div>
-        <div id="answerBox" class="answer hidden">
-          <strong>Answer:</strong> <span id="answerText"></span>
-        </div>
-      </div>
-
-      <div class="reveal-actions">
-        <button id="showAnswerBtn" class="btn coral hidden" type="button">Show Answer</button>
-        <button id="closeRevealBtn" class="btn mint" type="button">Back to Classroom</button>
-      </div>
+  <!-- SCREEN 4: BALLOON GAME -->
+  <main id="screen-game" class="screen">
+    <header class="game-bar">
+      <button id="gameBack" class="link">← Classes</button>
+      <strong id="gameClass">Class</strong>
+      <span id="remaining" class="pill"></span>
+    </header>
+    <div class="modes" role="group" aria-label="Game mode">
+      <button class="mode-btn" data-mode="manual" aria-pressed="true">Manual</button>
+      <button class="mode-btn" data-mode="auto" aria-pressed="false">Automatic</button>
     </div>
-  </div>
+    <div class="modes">
+      <button id="challengeBtn" class="chip-btn" aria-pressed="false">Pick a Number, Answer a Question</button>
+      <button id="manageQBtn" class="chip-btn">Question Management</button>
+    </div>
+    <div class="stats">
+      <div><b id="statTotal">0</b><span>Total Balloons</span></div>
+      <div><b id="statPopped">0</b><span>Popped Balloons</span></div>
+      <div><b id="statLeft">0</b><span>Remaining Balloons</span></div>
+    </div>
+    <div class="bar-track" role="progressbar" aria-label="Balloons remaining"><div id="barFill" class="bar-fill"></div></div>
+    <p class="hint" id="hint">Choose a mode, then press Start Game.</p>
+    <details id="peoplePanel" class="people">
+      <summary id="peopleSummary">Participants</summary>
+      <div class="people-cols">
+        <div><h3 id="activeTitle">Active (0)</h3><ul id="activeList"></ul></div>
+        <div><h3 id="doneTitle">Completed (0)</h3><ul id="doneList"></ul><p id="noneDone" class="sub">No one has finished a turn yet.</p></div>
+      </div>
+      <button id="newSessionBtn" class="btn ghost small">Reset / Re-inflate All</button>
+    </details>
+    <div id="allDone" class="all-done hidden">
+      <h3>🎉 Everyone has had a turn!</h3>
+      <p>No active participants left. Reset to re-inflate all balloons for a new round.</p>
+      <button id="allDoneReset" class="btn coral small">Reset / Re-inflate All</button>
+    </div>
+    <div id="sky" class="sky"></div>
+    <footer class="game-foot">
+      <button id="startBtn" class="btn coral small">Start Game</button>
+      <button id="pauseBtn" class="btn mint small" disabled>Pause Game</button>
+      <button id="resetBtn" class="btn ghost small">Restart Round</button>
+      <button id="reinflateAllBtn" class="btn ghost small" disabled>Reset / Re-inflate All</button>
+      <button id="editBtn" class="btn ghost small">Edit names</button>
+    </footer>
+  </main>
 
-  <!-- MODAL: QUESTION MANAGEMENT (Teacher Only) -->
-  <div id="questionsModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Question Management">
-    <div class="modal-box wide-box scrollable-box">
+  <!-- SCREEN 5: HISTORY -->
+  <main id="screen-history" class="screen">
+    <div class="card wide">
+      <header class="bar">
+        <h2>History</h2>
+        <button id="historyBack" class="link">Back to Home</button>
+      </header>
+      <ul id="historyList" class="hist-list"></ul>
+      <p id="noHistory" class="sub hidden">No selections yet. Play a round to start your history.</p>
+      <button id="clearHistoryBtn" class="btn ghost">Clear history</button>
+    </div>
+  </main>
+
+  <!-- SCREEN 6: QUESTION MANAGEMENT -->
+  <main id="screen-questions" class="screen">
+    <div class="card wide">
       <header class="bar">
         <h2>Question Management</h2>
-        <button id="qCloseBtn" class="link" type="button">Close</button>
+        <button id="qBack" class="link">Back</button>
       </header>
-      <p class="sub left">Write one question for each number (1, 2, 3). When a balloon pops, the picked student or teacher selects one number.</p>
-
+      <p class="sub">Write one question for each number. The selected participant picks a number and answers only that question.</p>
       <div class="q-block">
         <label for="q1"><span class="q-num">1</span> Question for Number 1</label>
         <textarea id="q1" rows="2" placeholder="Type the question for number 1"></textarea>
         <label for="a1">Correct answer (optional)</label>
-        <input id="a1" type="text" placeholder="Leave empty if open-ended">
+        <input id="a1" type="text" placeholder="Leave empty if there is no set answer">
       </div>
       <div class="q-block">
         <label for="q2"><span class="q-num">2</span> Question for Number 2</label>
         <textarea id="q2" rows="2" placeholder="Type the question for number 2"></textarea>
         <label for="a2">Correct answer (optional)</label>
-        <input id="a2" type="text" placeholder="Leave empty if open-ended">
+        <input id="a2" type="text" placeholder="Leave empty if there is no set answer">
       </div>
       <div class="q-block">
         <label for="q3"><span class="q-num">3</span> Question for Number 3</label>
         <textarea id="q3" rows="2" placeholder="Type the question for number 3"></textarea>
         <label for="a3">Correct answer (optional)</label>
-        <input id="a3" type="text" placeholder="Leave empty if open-ended">
+        <input id="a3" type="text" placeholder="Leave empty if there is no set answer">
       </div>
-
-      <label for="qSeconds">Answer timer (seconds, 0 for no timer)</label>
+      <label for="qSeconds">Time to answer (seconds, 0 for no timer)</label>
       <input id="qSeconds" type="number" min="0" max="300" value="30">
-
       <p id="qMsg" class="error" role="alert"></p>
       <div class="row">
-        <button id="qPreviewBtn" class="btn ghost" type="button">Preview</button>
-        <button id="qSaveBtn" class="btn mint" type="button">Save Questions</button>
+        <button id="qPreviewBtn" class="btn ghost">Preview</button>
+        <button id="qSaveBtn" class="btn mint">Save questions</button>
       </div>
       <div id="qPreview" class="q-preview hidden"></div>
     </div>
-  </div>
+  </main>
 
-  <!-- MODAL: HISTORY (Teacher Only) -->
-  <div id="historyModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Selection History">
-    <div class="modal-box wide-box scrollable-box">
-      <header class="bar">
-        <h2>Selection History</h2>
-        <button id="historyCloseBtn" class="link" type="button">Close</button>
-      </header>
-      <ul id="historyList" class="hist-list"></ul>
-      <p id="noHistory" class="sub empty-note">No students picked yet in this class.</p>
-      <button id="clearHistoryBtn" class="btn ghost" type="button">Clear History</button>
+  <!-- SCREEN 7: PICK A NUMBER / ANSWER -->
+  <main id="screen-pick" class="screen">
+    <div class="card wide pick-card">
+      <p class="cheer" id="pickWho"></p>
+      <div id="pickStage">
+        <div class="numbers">
+          <button class="num-card" data-n="1" aria-label="Pick number 1">1</button>
+          <button class="num-card" data-n="2" aria-label="Pick number 2">2</button>
+          <button class="num-card" data-n="3" aria-label="Pick number 3">3</button>
+        </div>
+        <p class="sub">Choose one number. Your choice is final!</p>
+      </div>
+      <div id="qStage" class="hidden">
+        <p class="q-badge">You picked Number <b id="qNum"></b></p>
+        <h2 id="qText" class="q-text"></h2>
+        <div id="timerWrap" class="timer hidden"><div id="timerFill"></div><span id="timerText"></span></div>
+        <div id="answerBox" class="answer hidden"><strong>Answer:</strong> <span id="answerText"></span></div>
+        <div class="reveal-actions">
+          <button id="showAnswerBtn" class="btn coral hidden">Show Answer</button>
+          <button id="nextRoundBtn" class="btn mint">Next Round</button>
+          <button id="pickHomeBtn" class="btn ghost">Back to Home</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- WINNER ANNOUNCEMENT -->
+  <div id="reveal" class="reveal hidden" role="dialog" aria-live="polite">
+    <div id="confetti" class="confetti"></div>
+    <div class="reveal-box">
+      <p class="cheer" id="cheer">🎉 Selected Person 🎉</p>
+      <h2 id="winner"></h2>
+      <p class="congrats">Congratulations! You Have Been Selected!</p>
+      <div class="reveal-actions">
+        <button id="pickNumBtn" class="btn coral hidden">Pick a Number</button>
+        <button id="newRoundBtn" class="btn mint">Play Again</button>
+        <button id="closeBtn" class="btn ghost">Back to Home</button>
+      </div>
     </div>
   </div>
 
-  <!-- MODAL: AUDIO SETTINGS (Teacher Only) -->
-  <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Audio Settings">
-    <div class="modal-box settings-box">
-      <h2>Audio Settings</h2>
-      <p class="sub left">Audio plays on the Teacher screen only. Student devices stay quiet except for a short chime when picked.</p>
-      <label for="musicVol">Background music volume</label>
+  <!-- SETTINGS -->
+  <div id="settings" class="reveal hidden" role="dialog" aria-label="Settings">
+    <div class="reveal-box settings-box">
+      <h2>Settings</h2>
+      <label for="musicVol">Music volume</label>
       <input id="musicVol" type="range" min="0" max="100">
       <label for="sfxVol">Sound effects volume</label>
       <input id="sfxVol" type="range" min="0" max="100">
-      <button id="muteBtn" class="btn ghost" type="button">Mute all sounds</button>
-      <button id="settingsClose" class="btn mint" type="button">Done</button>
+      <button id="muteBtn" class="btn ghost">Mute all sounds</button>
+      <button id="settingsClose" class="btn mint">Done</button>
     </div>
   </div>
 
-  <script type="module" src="script.js?v=3"></script>
+  <script src="script.js?v=4"></script>
 </body>
 </html>
