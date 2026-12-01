@@ -1,5 +1,14 @@
 /* Pop Picker – game logic
-   Data is saved in this browser's localStorage (no server needed). */
+   Google sign-in uses Supabase Auth (no custom database tables needed);
+   classes, questions, and history are saved locally per user in localStorage. */
+
+import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+
+const SUPABASE_URL = "https://nijsdlcuufnlxhmjrmsq.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_994EiMgUvh_z8a-4Nzoxlg_NLhcV7e7";
+const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+});
 
 const COLORS = ["#4db3f0", "#ffd23f", "#ff6b5e", "#5fd8a8", "#b891f2", "#ff9f5a"];
 const KEY_USER = "pp_user";
@@ -191,10 +200,12 @@ $("soundToggle").onclick = () => {
   else if (phase === "playing") musicStart();
 };
 
-/* ---------- 1. login ---------- */
+/* ---------- 1. login (Google OAuth + Guest) ---------- */
 function signIn(name) {
   user = name;
   try { localStorage.setItem(KEY_USER, user); } catch (e) {}
+  $("googleSignInBtn").disabled = false;
+  $("loginError").textContent = "";
   load();
   loadPicks();
   loadQuestions();
@@ -202,21 +213,26 @@ function signIn(name) {
   show("classes");
 }
 
-$("signInBtn").onclick = () => {
-  const email = $("email").value.trim().toLowerCase();
-  const ok = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email);
-  if (!ok) { $("loginError").textContent = "Enter a valid email address, like teacher@school.edu."; return; }
-  if ($("password").value.length < 1) { $("loginError").textContent = "Enter a password."; return; }
+$("googleSignInBtn").onclick = async () => {
   $("loginError").textContent = "";
-  signIn(email);
+  $("googleSignInBtn").disabled = true;
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: "google",
+    options: { redirectTo: window.location.origin + window.location.pathname },
+  });
+  if (error) {
+    $("loginError").textContent = error.message || "Could not start Google sign-in.";
+    $("googleSignInBtn").disabled = false;
+  }
 };
+
 $("guestBtn").onclick = () => signIn("guest");
-["email", "password"].forEach((id) =>
-  $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") $("signInBtn").click(); })
-);
-$("signOutBtn").onclick = () => {
+
+$("signOutBtn").onclick = async () => {
   try { localStorage.removeItem(KEY_USER); } catch (e) {}
   user = null;
+  $("googleSignInBtn").disabled = false;
+  try { await supabase.auth.signOut(); } catch (e) {}
   show("login");
 };
 
@@ -869,8 +885,27 @@ window.addEventListener("resize", () => {
 });
 
 /* ---------- start ---------- */
-(function init() {
+(async function init() {
+  supabase.auth.onAuthStateChange((event, session) => {
+    if (event === "SIGNED_IN" && session?.user?.email) {
+      const email = session.user.email.toLowerCase();
+      if (user !== email) signIn(email);
+    } else if (event === "SIGNED_OUT" && user && user !== "guest") {
+      try { localStorage.removeItem(KEY_USER); } catch (e) {}
+      user = null;
+      show("login");
+    }
+  });
+
+  try {
+    const { data } = await supabase.auth.getSession();
+    if (data?.session?.user?.email) {
+      signIn(data.session.user.email.toLowerCase());
+      return;
+    }
+  } catch (e) {}
+
   let saved = null;
   try { saved = localStorage.getItem(KEY_USER); } catch (e) {}
-  if (saved) signIn(saved);
+  if (saved === "guest") signIn("guest");
 })();

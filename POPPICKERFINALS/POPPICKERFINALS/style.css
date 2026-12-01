@@ -82,6 +82,18 @@ textarea { resize: vertical; }
 .btn.coral { background: var(--coral); color: #fff; }
 .btn.mint { background: var(--mint); }
 .btn.ghost { background: #eef7fd; }
+.btn.google-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: #ffffff;
+  color: #1f2937;
+  border: 2px solid #d7e6f3;
+  box-shadow: 0 5px 0 rgba(29, 53, 87, .14);
+}
+.btn.google-btn:not(:disabled):hover { background: #f9fcff; border-color: var(--sky-deep); }
+.google-logo { flex: none; }
 .btn.small { width: auto; padding: 10px 18px; font-size: .95rem; margin: 0; }
 
 .link {
