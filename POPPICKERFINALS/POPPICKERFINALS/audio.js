@@ -121,6 +121,9 @@ class AudioEngine {
     g.gain.setValueAtTime(Math.max(0.001, gainVal), t);
     g.gain.exponentialRampToValueAtTime(0.0008, t + Math.max(0.015, dur));
     o.connect(g).connect(this.sfxBus);
+    o.onended = () => {
+      try { o.disconnect(); g.disconnect(); } catch {}
+    };
     o.start(t);
     o.stop(t + dur + 0.03);
   }
@@ -150,8 +153,14 @@ class AudioEngine {
       }
       f.Q.value = 1.6;
       src.connect(f).connect(g).connect(this.sfxBus);
+      src.onended = () => {
+        try { src.disconnect(); f.disconnect(); g.disconnect(); } catch {}
+      };
     } else {
       src.connect(g).connect(this.sfxBus);
+      src.onended = () => {
+        try { src.disconnect(); g.disconnect(); } catch {}
+      };
     }
     src.start();
   }
@@ -262,6 +271,9 @@ class AudioEngine {
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     o.connect(g).connect(this.bgm.gain);
+    o.onended = () => {
+      try { o.disconnect(); g.disconnect(); } catch {}
+    };
     o.start(t);
     o.stop(t + dur + 0.02);
   }
@@ -276,6 +288,9 @@ class AudioEngine {
     g.gain.setValueAtTime(0.45, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
     o.connect(g).connect(this.bgm.gain);
+    o.onended = () => {
+      try { o.disconnect(); g.disconnect(); } catch {}
+    };
     o.start(t);
     o.stop(t + 0.17);
   }
@@ -296,6 +311,9 @@ class AudioEngine {
     f.frequency.value = 7000;
     g.gain.value = 0.1;
     s.connect(f).connect(g).connect(this.bgm.gain);
+    s.onended = () => {
+      try { s.disconnect(); f.disconnect(); g.disconnect(); } catch {}
+    };
     s.start(t);
   }
 

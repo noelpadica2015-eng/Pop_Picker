@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="style.css?v=9">
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
 </head>
 <body>
@@ -188,10 +188,10 @@
   </main>
 
   <!-- =====================================================================
-       SCREEN 3: PROJECTOR-READY LOBBY (Big Code + QR + Live Student Wall)
+       SCREEN 3: PROJECTOR-READY LOBBY (3-Part Non-Overlapping Flexbox Shell)
        ===================================================================== -->
-  <main id="screen-lobby" class="screen full-screen">
-    <header class="slim-topbar">
+  <main id="screen-lobby" class="screen app-shell">
+    <header class="slim-topbar shell-header">
       <div class="topbar-left">
         <span class="brand-mini">🎈 Pop Picker</span>
         <span class="divider-v"></span>
@@ -205,62 +205,64 @@
       </div>
     </header>
 
-    <div class="lobby-grid">
-      <!-- Left: Giant Projector Code & QR -->
-      <section class="surface-card lobby-join-card">
-        <span class="eyebrow">Students scan QR or enter code</span>
-        <div id="lobbyBigCode" class="giant-code">--- ---</div>
+    <div class="lobby-scroll">
+      <div class="lobby-grid">
+        <!-- Left: Giant Projector Code & QR -->
+        <section class="surface-card lobby-join-card">
+          <span class="eyebrow">Students scan QR or enter code</span>
+          <div id="lobbyBigCode" class="giant-code">--- ---</div>
 
-        <button type="button" id="lobbyQrBtn" class="qr-projector-box" title="Click to enlarge QR fullscreen">
-          <div id="lobbyQrRender" class="qr-svg-wrap"></div>
-          <span class="qr-caption">🔍 Click to fullscreen QR</span>
-        </button>
+          <button type="button" id="lobbyQrBtn" class="qr-projector-box" title="Click to enlarge QR fullscreen">
+            <div id="lobbyQrRender" class="qr-svg-wrap"></div>
+            <span class="qr-caption">🔍 Click to fullscreen QR</span>
+          </button>
 
-        <div class="lobby-copy-row">
-          <button type="button" id="lobbyCopyCodeBtn" class="btn btn-ghost btn-sm">📋 Copy Code</button>
-          <button type="button" id="lobbyCopyLinkBtn" class="btn btn-mint btn-sm">🔗 Copy Join Link</button>
-        </div>
-
-        <!-- Smart Public URL Tip (shown only on localhost or Vercel hash preview URLs) -->
-        <div id="previewUrlTip" class="url-tip hidden" role="note">
-          <div class="url-tip-head">
-            <strong>⚠️ Local / Preview URL Detected</strong>
-            <span id="previewUrlMsg">Student phones may not reach <code>localhost</code> or Vercel preview links. Paste your clean production URL below so QR &amp; links work on phones:</span>
+          <div class="lobby-copy-row">
+            <button type="button" id="lobbyCopyCodeBtn" class="btn btn-ghost btn-sm">📋 Copy Code</button>
+            <button type="button" id="lobbyCopyLinkBtn" class="btn btn-mint btn-sm">🔗 Copy Join Link</button>
           </div>
-          <div class="url-tip-row">
-            <input id="publicUrlInput" type="url" placeholder="https://your-site.netlify.app">
-            <button type="button" id="applyPublicUrlBtn" class="btn btn-sun btn-sm">Use URL</button>
+
+          <!-- Compact Collapsible Public URL Tip (only shown on localhost or Vercel preview URLs) -->
+          <details id="previewUrlTip" class="url-tip hidden">
+            <summary id="previewUrlSummary">⚠️ Local / Preview URL — Set public link for student phones</summary>
+            <div class="url-tip-body">
+              <div class="url-tip-row">
+                <input id="publicUrlInput" type="url" placeholder="https://your-site.netlify.app" aria-label="Production public URL">
+                <button type="button" id="applyPublicUrlBtn" class="btn btn-sun btn-sm">Use URL</button>
+              </div>
+              <p id="publicUrlError" class="url-tip-error hidden" role="alert"></p>
+            </div>
+          </details>
+        </section>
+
+        <!-- Right: Live Joined Students Wall -->
+        <section class="surface-card lobby-roster-card">
+          <div class="roster-header">
+            <div>
+              <h3 id="lobbyJoinedTitle">0 Students Joined</h3>
+              <small id="lobbyCountersSub" class="muted-sm">Joined: 0 | Active: 0 | Picked: 0</small>
+            </div>
+            <button type="button" id="lobbyLockBtn" class="btn btn-ghost btn-sm" aria-pressed="false">🔓 Open</button>
           </div>
-        </div>
-      </section>
 
-      <!-- Right: Live Joined Students Wall -->
-      <section class="surface-card lobby-roster-card">
-        <div class="roster-header">
-          <div>
-            <h3 id="lobbyJoinedTitle">0 Students Joined</h3>
-            <small id="lobbyCountersSub" class="muted-sm">Joined: 0 | Active: 0 | Picked: 0</small>
+          <input id="lobbySearchInput" class="search-pill" type="search" placeholder="🔍 Search / filter students..." aria-label="Search students">
+
+          <div id="lobbyStudentWall" class="student-wall lobby-wall" aria-live="polite">
+            <p class="wall-empty">Waiting for students to scan the QR code...<br>Or add names manually below!</p>
           </div>
-          <button type="button" id="lobbyLockBtn" class="btn btn-ghost btn-sm" aria-pressed="false">🔓 Open</button>
-        </div>
 
-        <input id="lobbySearchInput" class="search-pill" type="search" placeholder="🔍 Search / filter students..." aria-label="Search students">
-
-        <div id="lobbyStudentWall" class="student-wall lobby-wall" aria-live="polite">
-          <p class="wall-empty">Waiting for students to scan the QR code...<br>Or add names manually below!</p>
-        </div>
-
-        <details id="lobbyManualDrawer" class="manual-drawer">
-          <summary>+ Add Names Manually (No Phones Fallback)</summary>
-          <div class="manual-body">
-            <textarea id="lobbyManualInput" rows="2" placeholder="Paste names separated by commas or new lines (e.g. Mia, Liam, Noah)"></textarea>
-            <button type="button" id="lobbyManualAddBtn" class="btn btn-sky btn-sm full-w">Add to Class Roster</button>
-          </div>
-        </details>
-      </section>
+          <details id="lobbyManualDrawer" class="manual-drawer">
+            <summary>+ Add Names Manually (No Phones Fallback)</summary>
+            <div class="manual-body">
+              <textarea id="lobbyManualInput" rows="2" placeholder="Paste names separated by commas or new lines (e.g. Mia, Liam, Noah)"></textarea>
+              <button type="button" id="lobbyManualAddBtn" class="btn btn-sky btn-sm full-w">Add to Class Roster</button>
+            </div>
+          </details>
+        </section>
+      </div>
     </div>
 
-    <!-- Sticky Bottom CTA Bar -->
+    <!-- Solid Docked Bottom Action Bar (NEVER overlaps cards!) -->
     <footer class="lobby-footer">
       <div class="lobby-footer-info">
         <span id="lobbyReadyLabel">Ready to play <strong>🎯 Dart Wheel</strong></span>
@@ -274,10 +276,10 @@
   </main>
 
   <!-- =====================================================================
-       SCREEN 4: STAGE-FIRST GAME VIEW (75–80% Viewport Canvas + Slide Drawers)
+       SCREEN 4: STAGE-FIRST GAME VIEW (Viewport-Budgeted Flex + Safe Scroll)
        ===================================================================== -->
-  <main id="screen-game" class="screen full-screen">
-    <header class="slim-topbar">
+  <main id="screen-game" class="screen app-shell game-shell">
+    <header class="slim-topbar shell-header">
       <div class="topbar-left">
         <button type="button" id="backToLobbyBtn" class="btn btn-ghost btn-sm" title="Return to Lobby">← Lobby</button>
         <strong id="stageClassName" class="class-title-pill">My Class</strong>
@@ -308,8 +310,10 @@
       </div>
     </header>
 
-    <!-- Main Full-Stage Game Arena (75–80% Viewport!) -->
-    <section id="gameStage" class="surface-card stage-arena" aria-label="Active Game Arena"></section>
+    <!-- Scroll-Safe Main Stage Wrapper -->
+    <div class="game-stage-scroll">
+      <section id="gameStage" class="surface-card stage-arena" aria-label="Active Game Arena"></section>
+    </div>
   </main>
 
   <!-- =====================================================================
@@ -767,6 +771,6 @@
     </div>
   </div>
 
-  <script type="module" src="script.js?v=8"></script>
+  <script type="module" src="script.js?v=9"></script>
 </body>
 </html>

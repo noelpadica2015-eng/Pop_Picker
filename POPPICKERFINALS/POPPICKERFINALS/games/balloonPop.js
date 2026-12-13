@@ -80,7 +80,7 @@ export class BalloonPopGame {
           <button type="button" id="bpEmptyReset" class="btn coral small">🔄 Reset Picked Pool</button>
         </div>
 
-        <div class="bp-foot">
+        <div class="bp-foot game-dock-bar">
           <button type="button" id="bpPopRandomBtn" class="btn coral small">🎲 Pop Random</button>
           <button type="button" id="bpStartBtn" class="btn mint small">🎈 Start Round</button>
           <button type="button" id="bpPauseBtn" class="btn ghost small" disabled>⏸ Pause</button>
@@ -349,18 +349,24 @@ export class BalloonPopGame {
         }, 520);
       }, 360);
     } else {
-      // Picked student is in the waiting queue (>24): smoothly fly their labeled balloon up to center stage & pop it!
+      // Picked student is in the waiting queue (>24): safely create DOM nodes (zero innerHTML XSS!)
       const meta = this._ensureMeta(chosenStudent.id, pickedIdx);
       const flyer = document.createElement("div");
       flyer.className = "balloon spotlight-fly";
       flyer.style.setProperty("--c", meta.color);
       flyer.style.setProperty("--size", "124px");
-      flyer.innerHTML = `
-        <span class="body"></span>
-        <span class="spotlight-label">${chosenStudent.avatar || "🎈"} ${this._escape(chosenStudent.display_name)}</span>
-        <span class="knot"></span>
-        <span class="string"></span>
-      `;
+
+      const bodySpan = document.createElement("span");
+      bodySpan.className = "body";
+      const labelSpan = document.createElement("span");
+      labelSpan.className = "spotlight-label";
+      labelSpan.textContent = `${chosenStudent.avatar || "🎈"} ${chosenStudent.display_name}`;
+      const knotSpan = document.createElement("span");
+      knotSpan.className = "knot";
+      const stringSpan = document.createElement("span");
+      stringSpan.className = "string";
+
+      flyer.append(bodySpan, labelSpan, knotSpan, stringSpan);
       this.skyEl.append(flyer);
       audioEngine.balloonInflate();
 

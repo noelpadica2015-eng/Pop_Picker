@@ -3,6 +3,7 @@
 // with floating name tags strictly on the Top 5 Front-Runners + Top 3 Leaderboard overlay!
 
 import { audioEngine } from "../audio.js";
+import { syncEngine } from "../sync.js";
 
 const LANE_ACCENTS = ["#4db3f0", "#ff6b5e", "#5fd8a8", "#ffd23f", "#b891f2", "#ff9f5a"];
 const OPEN_PACK_THRESHOLD = 12;
@@ -65,7 +66,7 @@ export class SprintRaceGame {
           </div>
         </div>
 
-        <div class="sr-actions">
+        <div class="sr-actions game-dock-bar">
           <button type="button" id="srStartBtn" class="btn coral dw-cta">🏁 START RACE!</button>
           <button type="button" id="srResetBtn" class="btn ghost small">↺ Line Up</button>
         </div>
@@ -173,11 +174,14 @@ export class SprintRaceGame {
     this.winner = null;
     this.top3Signature = "";
     this.state = "countdown";
-    this.countdownStart = performance.now();
+    this.countdownDurationMs = 1950;
+    this.startsAt = syncEngine.getSyncedNow() + this.countdownDurationMs;
     this.lastCountdownNum = 4;
     this.countdownEl.classList.remove("hidden");
     this.leaderboardEl.classList.add("hidden");
-    this.callbacks.onStatus?.("🏁 Turbo Sprint Race is about to start! 3... 2... 1...", "round_started");
+    this.callbacks.onStatus?.("🏁 Turbo Sprint Race starting! 3... 2... 1...", "round_started", {
+      startsAt: this.startsAt,
+    });
     this._syncUI();
   }
 
@@ -251,8 +255,8 @@ export class SprintRaceGame {
     }
 
     if (this.state === "countdown") {
-      const elapsed = (now - this.countdownStart) / 1000;
-      const num = 3 - Math.floor(elapsed / 0.65);
+      const remainingMs = Math.max(0, (this.startsAt || syncEngine.getSyncedNow()) - syncEngine.getSyncedNow());
+      const num = remainingMs > 0 ? Math.min(3, Math.ceil(remainingMs / 650)) : 0;
       if (num !== this.lastCountdownNum) {
         this.lastCountdownNum = num;
         if (num >= 1) {
@@ -378,12 +382,23 @@ export class SprintRaceGame {
     this.top3Signature = sig;
 
     const medals = ["🥇", "🥈", "🥉"];
-    this.leaderboardListEl.innerHTML = ranked
-      .map((item, idx) => {
-        const nm = this._escape(item.r.student.display_name);
-        return `<li><span class="sr-medal">${medals[idx]}</span><span class="sr-lb-av">${item.r.student.avatar || "🏁"}</span><span class="sr-lb-name">${nm}</span></li>`;
-      })
-      .join("");
+    const frag = document.createDocumentFragment();
+    ranked.forEach((item, idx) => {
+      const li = document.createElement("li");
+      const m = document.createElement("span");
+      m.className = "sr-medal";
+      m.textContent = medals[idx] || "";
+      const av = document.createElement("span");
+      av.className = "sr-lb-av";
+      av.textContent = item.r.student.avatar || "🏁";
+      const nm = document.createElement("span");
+      nm.className = "sr-lb-name";
+      nm.textContent = item.r.student.display_name;
+      li.append(m, av, nm);
+      frag.append(li);
+    });
+    this.leaderboardListEl.innerHTML = "";
+    this.leaderboardListEl.append(frag);
   }
 
   _escape(s) {

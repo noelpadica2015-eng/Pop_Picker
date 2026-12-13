@@ -124,7 +124,7 @@ export class DartWheelGame {
           </div>
         </div>
 
-        <div class="dw-actions">
+        <div class="dw-actions game-dock-bar">
           <button type="button" id="dwMainBtn" class="btn coral dw-cta">🎡 SPIN WHEEL</button>
           <span id="dwHint" class="dw-hint">Press Spacebar or click the wheel to throw the dart while spinning!</span>
         </div>

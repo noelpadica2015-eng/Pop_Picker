@@ -311,12 +311,12 @@ export class QuestionBank {
     return false;
   }
 
-  // ---- JSON Export / Import ----
+  // ---- Safe JSON Export / Import (Schema-validated, capped, prototype-pollution safe) ----
   exportJSON(deckName = "My Pop Picker Questions") {
     return JSON.stringify(
       {
         version: 3,
-        name: deckName,
+        name: String(deckName || "My Pop Picker Questions").slice(0, 80),
         exportedAt: new Date().toISOString(),
         questions: this.questions.map(({ text, answer, category }) => ({ text, answer, category })),
       },
@@ -326,19 +326,36 @@ export class QuestionBank {
   }
 
   importJSON(jsonStr) {
-    const parsed = JSON.parse(jsonStr);
-    const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.questions) ? parsed.questions : null;
+    if (typeof jsonStr !== "string" || jsonStr.length > 512000) {
+      throw new Error("JSON file is too large (max 500 KB).");
+    }
+    const parsed = JSON.parse(jsonStr, (key, value) => {
+      if (key === "__proto__" || key === "constructor" || key === "prototype") return undefined;
+      return value;
+    });
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object" && Array.isArray(parsed.questions)
+        ? parsed.questions
+        : null;
     if (!list) throw new Error("Invalid JSON format. Expected an array or { questions: [...] }.");
+
     const existing = new Set(this.questions.map((q) => q.text.toLowerCase()));
     let count = 0;
+    const MAX_IMPORT = 500;
     for (const item of list) {
-      const text = String(item?.text || item?.q || "").trim();
+      if (count >= MAX_IMPORT) break;
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const rawText = typeof item.text === "string" ? item.text : typeof item.q === "string" ? item.q : "";
+      const text = rawText.replace(/[\x00-\x1F\x7F]/g, "").trim().slice(0, 500);
       if (!text || existing.has(text.toLowerCase())) continue;
-      this.addQuestion({
-        text,
-        answer: String(item?.answer || item?.a || "").trim(),
-        category: String(item?.category || "Imported").trim(),
-      });
+
+      const rawAns = typeof item.answer === "string" ? item.answer : typeof item.a === "string" ? item.a : "";
+      const rawCat = typeof item.category === "string" ? item.category : "Imported";
+      const answer = rawAns.replace(/[\x00-\x1F\x7F]/g, "").trim().slice(0, 500);
+      const category = rawCat.replace(/[\x00-\x1F\x7F]/g, "").trim().slice(0, 60) || "Imported";
+
+      this.addQuestion({ text, answer, category });
       existing.add(text.toLowerCase());
       count++;
     }

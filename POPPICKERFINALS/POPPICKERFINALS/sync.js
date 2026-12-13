@@ -1,10 +1,8 @@
-// Pop Picker — High-Scale Dual-Transport Realtime Sync Engine
-// Preserves all 50–120+ concurrent student Supabase Free-tier optimizations:
-//   * ZERO Realtime Presence
-//   * Strict Asymmetric Subscriptions (Host-only postgres_changes + 250ms join batching; Student-only room Broadcast)
-//   * Outbound Host Broadcast throttle (~1–2 msg/sec)
-//   * Randomized Student join/reconnect retry jitter (300ms–1500ms)
-//   * Smart PUBLIC_APP_URL + localhost/Vercel-preview detection + class-name peek for QR joins
+// Pop Picker — High-Scale, Hardened Dual-Transport Realtime Sync Engine
+// * ZERO Realtime Presence
+// * Strict Asymmetric Subscriptions (Host-only postgres_changes + 250ms batching; Student-only room Broadcast)
+// * NTP-style Server Clock Offset Calibration (get_server_time() RPC -> getSyncedNow())
+// * Strict http/https URL validation, cryptographic host_token, anti-spoofing authoritative verification
 
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, PUBLIC_APP_URL, isSupabaseConfigured } from "./config.js";
 
@@ -16,6 +14,8 @@ const PUBLIC_URL_OVERRIDE_KEY = "pp_public_url_override_v3";
 const BC_NAME = "pop_picker_hub_v2";
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // Excludes 0/O and 1/I
+const VALID_CODE_RE = /^[A-Z2-9]{6}$/;
+const MAX_ROOM_CAPACITY = 150;
 
 const CRITICAL_BROADCAST_TYPES = new Set([
   "winner_picked",
@@ -31,6 +31,7 @@ export const AVATARS = [
   "🦊", "🐼", "🦁", "🐸", "🦄", "🐙", "🐝", "🦋",
   "🚀", "⭐", "🍓", "🌈", "🦖", "🐱", "🐶", "🦉",
 ];
+const AVATAR_SET = new Set(AVATARS);
 
 export function randomAvatar(seedIndex = null) {
   if (typeof seedIndex === "number") {
@@ -39,11 +40,28 @@ export function randomAvatar(seedIndex = null) {
   return AVATARS[Math.floor(Math.random() * AVATARS.length)];
 }
 
+export function sanitizeAvatar(av) {
+  const s = String(av || "").trim();
+  return AVATAR_SET.has(s) ? s : "🦊";
+}
+
+export function sanitizeText(raw, maxLen = 32) {
+  return String(raw || "")
+    .replace(/[\x00-\x1F\x7F\u200B-\u200F\u202A-\u202E\uFEFF]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
+
 export function cleanClassCode(raw) {
   return String(raw || "")
     .toUpperCase()
-    .replace(/[^A-Z0-9]/g, "")
+    .replace(/[^A-Z2-9]/g, "")
     .slice(0, 6);
+}
+
+export function isValidClassCode(code) {
+  return VALID_CODE_RE.test(String(code || ""));
 }
 
 export function formatCodeSpaced(code) {
@@ -52,61 +70,93 @@ export function formatCodeSpaced(code) {
 }
 
 export function generateLocalCode() {
+  const bytes = new Uint8Array(6);
+  window.crypto.getRandomValues(bytes);
   let code = "";
   for (let i = 0; i < 6; i++) {
-    code += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+    code += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
   }
   return code;
 }
 
-export function generateToken(len = 32) {
-  const bytes = new Uint8Array(len);
-  if (window.crypto?.getRandomValues) {
-    window.crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < len; i++) bytes[i] = Math.floor(Math.random() * 256);
+// Strictly cryptographic token generation — NEVER falls back to Math.random()
+export function generateToken(hexLen = 40) {
+  if (!window.crypto?.getRandomValues) {
+    throw new Error("Secure cryptography (crypto.getRandomValues) is unavailable in this browser.");
   }
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("").slice(0, len);
+  const byteCount = Math.ceil(hexLen / 2);
+  const bytes = new Uint8Array(byteCount);
+  window.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("").slice(0, hexLen);
 }
 
 export function getOrCreateClientId() {
   try {
     let cid = sessionStorage.getItem(CLIENT_ID_KEY);
-    if (!cid) {
-      cid = "stu_" + generateToken(16);
+    if (!cid || cid.length < 8) {
+      cid = "stu_" + generateToken(20);
       sessionStorage.setItem(CLIENT_ID_KEY, cid);
     }
     return cid;
   } catch {
-    return "stu_" + generateToken(16);
+    return "stu_" + generateToken(20);
   }
+}
+
+// Strict URL validator: allows ONLY http:// or https:// (blocks javascript:, data:, file:, vbscript:)
+export function validateHttpUrl(raw) {
+  const str = String(raw || "").trim();
+  if (!str) return { ok: false, error: "Please enter a URL starting with https:// or http://" };
+  if (/^(javascript|data|vbscript|file):/i.test(str)) {
+    return { ok: false, error: "Blocked unsafe URL scheme. Only https:// or http:// URLs are allowed." };
+  }
+  let parsed;
+  try {
+    parsed = new URL(str);
+  } catch {
+    return { ok: false, error: "Invalid URL format. Include https:// (e.g. https://your-site.netlify.app)." };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { ok: false, error: "Only https:// and http:// URLs are allowed." };
+  }
+  if (!parsed.hostname) {
+    return { ok: false, error: "URL must include a valid domain name." };
+  }
+  const cleanBase = parsed.origin + parsed.pathname.replace(/\/+$/, "");
+  return { ok: true, url: cleanBase };
 }
 
 export function getPublicUrlOverride() {
   try {
-    return (localStorage.getItem(PUBLIC_URL_OVERRIDE_KEY) || "").trim();
+    const saved = (localStorage.getItem(PUBLIC_URL_OVERRIDE_KEY) || "").trim();
+    if (!saved) return "";
+    const check = validateHttpUrl(saved);
+    return check.ok ? check.url : "";
   } catch {
     return "";
   }
 }
 
 export function setPublicUrlOverride(rawUrl) {
-  const cleaned = String(rawUrl || "").trim().replace(/\/+$/, "");
-  try {
-    if (!cleaned) {
-      localStorage.removeItem(PUBLIC_URL_OVERRIDE_KEY);
-    } else {
-      localStorage.setItem(PUBLIC_URL_OVERRIDE_KEY, cleaned);
-    }
-  } catch {}
-  return cleaned;
+  const str = String(rawUrl || "").trim();
+  if (!str) {
+    try { localStorage.removeItem(PUBLIC_URL_OVERRIDE_KEY); } catch {}
+    return { ok: true, url: "" };
+  }
+  const check = validateHttpUrl(str);
+  if (!check.ok) return check;
+  try { localStorage.setItem(PUBLIC_URL_OVERRIDE_KEY, check.url); } catch {}
+  return check;
 }
 
 export function getEffectiveBaseUrl() {
   const override = getPublicUrlOverride();
   if (override) return override;
   const configured = String(PUBLIC_APP_URL || "").trim();
-  if (configured) return configured;
+  if (configured) {
+    const check = validateHttpUrl(configured);
+    if (check.ok) return check.url;
+  }
   return window.location.origin + window.location.pathname;
 }
 
@@ -117,7 +167,6 @@ export function isPreviewOrLocalUrl(urlString = getEffectiveBaseUrl()) {
     if (host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0" || u.protocol === "file:") {
       return { flagged: true, reason: "local" };
     }
-    // Vercel preview deployment URLs typically contain `-git-` or 2+ hyphen hash segments before `.vercel.app`
     if (host.endsWith(".vercel.app")) {
       const sub = host.slice(0, -".vercel.app".length);
       if (sub.includes("-git-") || /-[a-z0-9]{7,}-[a-z0-9-]+$/i.test(sub)) {
@@ -131,20 +180,17 @@ export function isPreviewOrLocalUrl(urlString = getEffectiveBaseUrl()) {
 }
 
 export function buildJoinUrl(code) {
+  const clean = cleanClassCode(code);
   const base = getEffectiveBaseUrl();
-  try {
-    const url = new URL(base);
-    url.search = "";
-    url.hash = "";
-    url.searchParams.set("code", cleanClassCode(code));
-    return url.toString();
-  } catch {
-    const url = new URL(window.location.href);
-    url.search = "";
-    url.hash = "";
-    url.searchParams.set("code", cleanClassCode(code));
-    return url.toString();
+  const check = validateHttpUrl(base);
+  const target = check.ok ? check.url : window.location.origin + window.location.pathname;
+  const url = new URL(target);
+  url.search = "";
+  url.hash = "";
+  if (isValidClassCode(clean)) {
+    url.searchParams.set("code", clean);
   }
+  return url.toString();
 }
 
 function jitterDelay(minMs = 300, maxMs = 1500) {
@@ -197,13 +243,40 @@ class SyncEngine {
     this.supabase = null;
     this.mode = "local"; // 'supabase' | 'local'
     this.fallbackReason = "";
+    this.serverOffsetMs = 0; // NTP-style offset: syncedNow = Date.now() + serverOffsetMs
     this.bc = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(BC_NAME) : null;
+  }
+
+  getSyncedNow() {
+    return Date.now() + this.serverOffsetMs;
+  }
+
+  // 1-shot NTP-style RTT clock calibration via get_server_time() RPC
+  async calibrateServerClock() {
+    if (this.mode !== "supabase" || !this.supabase) {
+      this.serverOffsetMs = 0;
+      return 0;
+    }
+    try {
+      const t0 = Date.now();
+      const { data, error } = await this.supabase.rpc("get_server_time");
+      const t1 = Date.now();
+      if (error || data == null) return this.serverOffsetMs;
+      const serverMs = Number(data);
+      if (!Number.isFinite(serverMs)) return this.serverOffsetMs;
+      const midpoint = t0 + (t1 - t0) / 2;
+      this.serverOffsetMs = Math.round(serverMs - midpoint);
+      return this.serverOffsetMs;
+    } catch {
+      return this.serverOffsetMs;
+    }
   }
 
   async init() {
     if (!isSupabaseConfigured()) {
       this.mode = "local";
       this.fallbackReason = "placeholder_config";
+      this.serverOffsetMs = 0;
       return { mode: this.mode, fallbackReason: this.fallbackReason };
     }
 
@@ -215,9 +288,12 @@ class SyncEngine {
       });
       this.mode = "supabase";
       this.fallbackReason = "";
+      // Fire-and-forget initial clock calibration (non-blocking)
+      this.calibrateServerClock().catch(() => {});
     } catch {
       this.mode = "local";
       this.fallbackReason = "sdk_load_failed";
+      this.serverOffsetMs = 0;
     }
     return { mode: this.mode, fallbackReason: this.fallbackReason };
   }
@@ -225,6 +301,7 @@ class SyncEngine {
   _switchToLocal(reason) {
     this.mode = "local";
     this.fallbackReason = reason || "schema_missing";
+    this.serverOffsetMs = 0;
   }
 
   // ---- Session Persistence ----
@@ -252,10 +329,50 @@ class SyncEngine {
     try { sessionStorage.removeItem(STUDENT_SESSION_KEY); } catch {}
   }
 
+  // ---- Authoritative State Verification (Anti-Spoofing for Students) ----
+  async fetchAuthoritativeClassState(classId, code = null) {
+    if (this.mode === "supabase" && this.supabase) {
+      try {
+        const { data, error } = await this.supabase
+          .from("classes")
+          .select("id, code, status, is_locked, active_game, current_state")
+          .eq("id", classId)
+          .maybeSingle();
+        if (!error && data) return data;
+      } catch {}
+      return null;
+    }
+    const rooms = readLocalRooms();
+    const room = code ? rooms[cleanClassCode(code)] : Object.values(rooms).find((r) => r.classData.id === classId);
+    return room ? room.classData : null;
+  }
+
+  async verifyStudentMembership(classId, clientId, code = null) {
+    if (this.mode === "supabase" && this.supabase) {
+      try {
+        const { data, error } = await this.supabase
+          .from("class_students")
+          .select("id, is_picked")
+          .eq("class_id", classId)
+          .eq("client_id", clientId)
+          .maybeSingle();
+        if (error) return { exists: true, is_picked: false }; // fail-open on transient read error
+        return { exists: Boolean(data), is_picked: Boolean(data?.is_picked) };
+      } catch {
+        return { exists: true, is_picked: false };
+      }
+    }
+    const rooms = readLocalRooms();
+    const room = code ? rooms[cleanClassCode(code)] : Object.values(rooms).find((r) => r.classData.id === classId);
+    if (!room) return { exists: false, is_picked: false };
+    const st = room.students.find((s) => s.client_id === clientId);
+    return { exists: Boolean(st), is_picked: Boolean(st?.is_picked) };
+  }
+
   // ---- Lightweight Class Peek for Smart QR Landing Badge ----
   async peekClassByCode(code) {
     const clean = cleanClassCode(code);
-    if (clean.length !== 6) return null;
+    if (!isValidClassCode(clean)) return null;
 
     if (this.mode === "supabase" && this.supabase) {
       try {
@@ -269,7 +386,7 @@ class SyncEngine {
             code: data.code,
             status: data.status,
             is_locked: data.is_locked,
-            className: data.current_state?.className || "Live Class",
+            className: sanitizeText(data.current_state?.className || "Live Class", 60),
           };
         }
       } catch {}
@@ -282,7 +399,7 @@ class SyncEngine {
         code: room.classData.code,
         status: room.classData.status,
         is_locked: room.classData.is_locked,
-        className: room.classData.current_state?.className || "Live Class",
+        className: sanitizeText(room.classData.current_state?.className || "Live Class", 60),
       };
     }
     return null;
@@ -290,10 +407,11 @@ class SyncEngine {
 
   // ---- Host: Create Class ----
   async createClass({ activeGame = "dart-wheel", initialState = {} } = {}) {
-    const hostToken = generateToken(32);
+    const hostToken = generateToken(48);
 
     if (this.mode === "supabase" && this.supabase) {
       try {
+        await this.calibrateServerClock();
         const { data, error } = await this.supabase.rpc("create_class", {
           p_host_token: hostToken,
           p_active_game: activeGame,
@@ -320,7 +438,7 @@ class SyncEngine {
     while (rooms[code]) code = generateLocalCode();
 
     const classData = {
-      id: "local_" + generateToken(12),
+      id: "local_" + generateToken(16),
       code,
       status: "active",
       is_locked: false,
@@ -344,18 +462,16 @@ class SyncEngine {
 
   updateHostSessionView(view) {
     const saved = this.loadHostSession();
-    if (saved) {
-      this.saveHostSession({ ...saved, view });
-    }
+    if (saved) this.saveHostSession({ ...saved, view });
   }
 
-  // ---- Host: Restore Session on Refresh ----
   async restoreHostSession() {
     const saved = this.loadHostSession();
     if (!saved?.code || !saved?.hostToken) return null;
 
     if (saved.transport === "supabase" && this.mode === "supabase" && this.supabase) {
       try {
+        await this.calibrateServerClock();
         const { data: cls, error } = await this.supabase
           .from("classes")
           .select("id, code, status, is_locked, active_game, current_state, created_at")
@@ -397,14 +513,14 @@ class SyncEngine {
     };
   }
 
-  // ---- Student: Join Class with Randomized Retry Jitter (300ms–1500ms) ----
+  // ---- Student: Join Class (Sanitized, Capacity-Capped, Retry-Jittered) ----
   async joinClass({ code, displayName, avatar, existingClientId = null }) {
     const cleanCode = cleanClassCode(code);
-    const baseName = String(displayName || "").trim().slice(0, 26);
-    const cleanAvatar = String(avatar || "").trim() || randomAvatar();
+    const baseName = sanitizeText(displayName, 26);
+    const cleanAvatar = sanitizeAvatar(avatar);
     const clientId = existingClientId || getOrCreateClientId();
 
-    if (cleanCode.length !== 6) {
+    if (!isValidClassCode(cleanCode)) {
       throw new Error("Please enter a valid 6-character class code.");
     }
     if (!baseName) {
@@ -414,15 +530,15 @@ class SyncEngine {
     const tryLocalJoin = () => {
       const rooms = readLocalRooms();
       const room = rooms[cleanCode];
-      if (!room) {
-        throw new Error("Class code not found. Double-check the code on screen.");
-      }
-      if (room.classData.status !== "active") {
-        throw new Error("This class has already ended.");
-      }
+      if (!room) throw new Error("Class code not found. Double-check the code on screen.");
+      if (room.classData.status !== "active") throw new Error("This class has already ended.");
+
       const existingIdx = room.students.findIndex((s) => s.client_id === clientId);
-      if (existingIdx === -1 && room.classData.is_locked) {
-        throw new Error("This room is currently locked by the teacher.");
+      if (existingIdx === -1) {
+        if (room.classData.is_locked) throw new Error("This room is currently locked by the teacher.");
+        if (room.students.length >= MAX_ROOM_CAPACITY) {
+          throw new Error(`This class room is full (max ${MAX_ROOM_CAPACITY} students).`);
+        }
       }
 
       let finalName = baseName;
@@ -433,20 +549,16 @@ class SyncEngine {
         )
       ) {
         finalName = `${baseName} #${suffix++}`;
-        if (suffix > 99) break;
+        if (suffix > MAX_ROOM_CAPACITY) break;
       }
 
       let student;
       if (existingIdx !== -1) {
-        student = {
-          ...room.students[existingIdx],
-          display_name: finalName,
-          avatar: cleanAvatar,
-        };
+        student = { ...room.students[existingIdx], display_name: finalName, avatar: cleanAvatar };
         room.students[existingIdx] = student;
       } else {
         student = {
-          id: "stu_row_" + generateToken(10),
+          id: "stu_row_" + generateToken(12),
           class_id: room.classData.id,
           client_id: clientId,
           display_name: finalName,
@@ -470,14 +582,13 @@ class SyncEngine {
       return { classData: room.classData, student, mode: "local" };
     };
 
-    if (this.mode === "local") {
-      return tryLocalJoin();
-    }
+    if (this.mode === "local") return tryLocalJoin();
 
     if (this.mode === "supabase" && this.supabase) {
       let lastErr = null;
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
+          await this.calibrateServerClock();
           const { data, error } = await this.supabase.rpc("join_class_by_code", {
             p_code: cleanCode,
             p_client_id: clientId,
@@ -519,7 +630,6 @@ class SyncEngine {
     return tryLocalJoin();
   }
 
-  // ---- Student: Restore Session on Refresh ----
   async restoreStudentSession() {
     const saved = this.loadStudentSession();
     if (!saved?.code || !saved?.clientId) return null;
@@ -537,7 +647,6 @@ class SyncEngine {
     }
   }
 
-  // ---- Host-Only Roster Fetch ----
   async fetchStudents(classId, forceMode = null) {
     const activeMode = forceMode || this.mode;
     if (activeMode === "supabase" && this.supabase) {
@@ -554,7 +663,6 @@ class SyncEngine {
     return found ? [...found.students] : [];
   }
 
-  // ---- Host Mutations ----
   async hostUpdateClass({ classId, code, hostToken, is_locked = null, active_game = null, status = null, current_state = null }) {
     if (this.mode === "supabase" && this.supabase) {
       const { data, error } = await this.supabase.rpc("host_update_class", {
@@ -583,8 +691,8 @@ class SyncEngine {
   async hostAddStudents({ classId, code, hostToken, names }) {
     const items = names
       .map((n, idx) => ({
-        client_id: "manual_" + generateToken(10) + "_" + idx,
-        display_name: String(n).trim().slice(0, 32),
+        client_id: "manual_" + generateToken(12) + "_" + idx,
+        display_name: sanitizeText(n, 32),
         avatar: randomAvatar(),
       }))
       .filter((x) => x.display_name.length > 0);
@@ -604,8 +712,10 @@ class SyncEngine {
     const rooms = readLocalRooms();
     const room = rooms[code];
     if (!room || room.hostToken !== hostToken) throw new Error("Unauthorized host action.");
-    const added = items.map((item) => ({
-      id: "stu_row_" + generateToken(10),
+    const capacityLeft = Math.max(0, MAX_ROOM_CAPACITY - room.students.length);
+    const slice = items.slice(0, capacityLeft);
+    const added = slice.map((item) => ({
+      id: "stu_row_" + generateToken(12),
       class_id: classId,
       client_id: item.client_id,
       display_name: item.display_name,
@@ -767,7 +877,7 @@ class SyncEngine {
         channel.send({
           type: "broadcast",
           event: "hub_event",
-          payload: { type, data, ts: Date.now() },
+          payload: { type, data, ts: this.getSyncedNow() },
         });
       };
 
