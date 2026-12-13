@@ -2,173 +2,565 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Pop Picker — Classroom Game Hub</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=7">
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=8">
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
 </head>
 <body>
 
-  <!-- Dismissible Local Demo Mode Banner (shown only when running local BroadcastChannel fallback) -->
+  <!-- Dismissible Local Demo Mode Banner (only shown when running BroadcastChannel fallback) -->
   <div id="demoBanner" class="demo-banner hidden" role="status">
     <span id="demoBannerText">
-      <strong>Local Demo Mode</strong> — Open a 2nd browser tab to test Student Join, or configure Supabase &amp; run <code>supabase_schema.sql</code> for multi-device phones.
+      <strong>Local Demo Mode</strong> — Open a 2nd tab to test Student Join, or run <code>supabase_schema.sql</code> for multi-device phones.
     </span>
     <button type="button" id="demoBannerClose" class="demo-close" aria-label="Dismiss notice">✕</button>
   </div>
 
-  <!-- Toast notifications -->
+  <!-- Crisp Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <!-- =====================================================================
-       SCREEN 1: LANDING (Clean Kahoot-Style Role Picker)
+       SCREEN 1: HOME (Clean, Inviting 2-Card Landing)
        ===================================================================== -->
   <main id="screen-landing" class="screen active">
     <div class="landing-shell">
       <header class="landing-hero">
-        <div class="brand-pill">🎈 Classroom Game Hub</div>
-        <h1>Pop Picker</h1>
-        <p class="landing-sub">Spin the Dart Wheel, Pop Balloons, or Race to the Finish — with live student join and zero-repeat questions.</p>
+        <div class="brand-badge">🎈 Classroom Game Hub</div>
+        <h1 class="display-title">Pop Picker</h1>
+        <p class="landing-sub">Pick students fairly with live multiplayer games and your own classroom questions—ready in 30 seconds.</p>
       </header>
 
       <section class="role-grid" aria-label="Choose your role">
-        <article class="role-card role-host">
-          <div class="role-icon" aria-hidden="true">🎯</div>
-          <h2>Host a Class</h2>
-          <p class="role-badge">For Teachers &amp; Projectors</p>
-          <p class="role-desc">Launch a live room in one click with a 6-character code, scannable QR code, 3 switchable games, and 50+ built-in questions.</p>
-          <button type="button" id="hostClassBtn" class="btn coral">Host a Class →</button>
+        <article class="surface-card role-card">
+          <div class="role-icon coral-soft" aria-hidden="true">🎯</div>
+          <div class="role-copy">
+            <h2>Create a Class</h2>
+            <p class="role-kicker">For Teachers &amp; Projectors</p>
+            <p class="role-desc">Host Dart Wheel, Balloon Pop, or Sprint Race, share a QR code, and add your own questions—or run pure name picking.</p>
+          </div>
+          <button type="button" id="goSetupBtn" class="btn btn-coral btn-lg">Create a Class →</button>
         </article>
 
-        <article class="role-card role-student">
-          <div class="role-icon" aria-hidden="true">📱</div>
-          <h2>Join a Class</h2>
-          <p class="role-badge mint">For Students • No Account Needed</p>
-          <p class="role-desc">Enter your teacher's 6-character code and your name to pop onto the live class wall and pick mystery cards from your phone.</p>
-          <button type="button" id="goJoinBtn" class="btn mint">Join a Class →</button>
+        <article class="surface-card role-card">
+          <div class="role-icon mint-soft" aria-hidden="true">📱</div>
+          <div class="role-copy">
+            <h2>Join a Class</h2>
+            <p class="role-kicker mint">For Students • No Account Needed</p>
+            <p class="role-desc">Enter your teacher's 6-character code and your name to join live from any phone, tablet, or laptop.</p>
+          </div>
+          <button type="button" id="goJoinBtn" class="btn btn-mint btn-lg">Join a Class →</button>
         </article>
       </section>
 
-      <section class="how-strip" aria-label="How it works">
-        <div class="how-step">
-          <span class="how-num">1</span>
-          <div><strong>Host Shares Code</strong><small>Project the 6-char code or QR</small></div>
+      <section class="flow-strip" aria-label="How it works">
+        <div class="flow-step">
+          <span class="flow-icon">✨</span>
+          <span><strong>Create</strong> <small>Set class &amp; game</small></span>
         </div>
-        <div class="how-arrow" aria-hidden="true">→</div>
-        <div class="how-step">
-          <span class="how-num">2</span>
-          <div><strong>Students Join Live</strong><small>Zero login, instant avatar badge</small></div>
+        <span class="flow-sep" aria-hidden="true">→</span>
+        <div class="flow-step">
+          <span class="flow-icon">📱</span>
+          <span><strong>Scan QR</strong> <small>Students join in 1 tap</small></span>
         </div>
-        <div class="how-arrow" aria-hidden="true">→</div>
-        <div class="how-step">
-          <span class="how-num">3</span>
-          <div><strong>Spin, Pop or Race!</strong><small>Pick a student &amp; reveal a fresh question</small></div>
+        <span class="flow-sep" aria-hidden="true">→</span>
+        <div class="flow-step">
+          <span class="flow-icon">🎉</span>
+          <span><strong>Play</strong> <small>Spin, pop, or race live</small></span>
         </div>
       </section>
     </div>
   </main>
 
   <!-- =====================================================================
-       SCREEN 2: STUDENT JOIN (Zero-Account Code + Name + Emoji Avatar)
+       SCREEN 2: QUICK CLASS SETUP (Guided Teacher Flow, < 30 Seconds)
        ===================================================================== -->
-  <main id="screen-join" class="screen">
-    <div class="card join-card">
-      <header class="bar">
-        <button type="button" id="joinBackBtn" class="link">← Back</button>
-        <span class="mini-pill">📱 Student Join</span>
+  <main id="screen-setup" class="screen">
+    <div class="setup-shell">
+      <header class="setup-topbar">
+        <button type="button" id="setupBackBtn" class="btn btn-ghost btn-sm">← Back</button>
+        <div class="step-pills" aria-label="Setup steps">
+          <span class="step-pill active">1. Setup</span>
+          <span class="step-pill">2. Lobby</span>
+          <span class="step-pill">3. Play</span>
+        </div>
       </header>
-      <h2 class="center-title">Join Your Class</h2>
-      <p class="sub">No account needed — just enter the code on the screen!</p>
+
+      <div class="surface-card setup-card">
+        <div class="setup-head">
+          <h2>Quick Class Setup</h2>
+          <p class="muted">Starts clean with zero filler questions—add your own or pick names only.</p>
+        </div>
+
+        <!-- Step A: Optional Class Name -->
+        <div class="form-group">
+          <label for="setupClassName">Class Name <span class="label-opt">(optional)</span></label>
+          <input id="setupClassName" type="text" maxlength="40" placeholder="e.g. CS 101 – Morning Class">
+        </div>
+
+        <!-- Step B: Starting Game Cards -->
+        <div class="form-group">
+          <label>Choose Starting Game <span class="label-opt">(switch anytime later)</span></label>
+          <div class="game-pick-grid" role="radiogroup" aria-label="Starting game">
+            <button type="button" class="game-pick-card active" data-setup-game="dart-wheel" aria-checked="true" role="radio">
+              <span class="gp-icon">🎯</span>
+              <strong>Dart Wheel</strong>
+              <small>Spin &amp; shoot a dart</small>
+            </button>
+            <button type="button" class="game-pick-card" data-setup-game="balloon-pop" aria-checked="false" role="radio">
+              <span class="gp-icon">🎈</span>
+              <strong>Balloon Pop</strong>
+              <small>Pop mystery balloons</small>
+            </button>
+            <button type="button" class="game-pick-card" data-setup-game="sprint-race" aria-checked="false" role="radio">
+              <span class="gp-icon">🏁</span>
+              <strong>Sprint Race</strong>
+              <small>Photo-finish pack race</small>
+            </button>
+          </div>
+        </div>
+
+        <!-- Step C: Custom-First Question Setup -->
+        <div class="form-group">
+          <label>Questions for This Class</label>
+          <div class="segmented" role="tablist" aria-label="Question mode">
+            <button type="button" class="seg-btn active" data-qmode="custom" role="tab" aria-selected="true">✍️ Add My Own Questions</button>
+            <button type="button" class="seg-btn" data-qmode="none" role="tab" aria-selected="false">✨ Just Pick Names (No Questions)</button>
+          </div>
+
+          <div id="setupQuestionsPanel" class="q-builder-box">
+            <div class="qb-tabs">
+              <button type="button" class="qb-tab active" data-setup-qtab="single">Quick Add</button>
+              <button type="button" class="qb-tab" data-setup-qtab="bulk">📋 Bulk Paste</button>
+              <span id="setupQCountBadge" class="qb-count-pill">0 questions</span>
+            </div>
+
+            <!-- Single Fast Input -->
+            <div id="setupQSingle" class="qb-panel">
+              <div class="quick-add-row">
+                <input id="setupQuickQInput" type="text" placeholder="Type a question and press Enter to add...">
+                <button type="button" id="setupQuickAddBtn" class="btn btn-sky btn-sm">Add</button>
+              </div>
+              <button type="button" id="setupToggleAnsBtn" class="text-link">+ Add optional answer / teacher hint</button>
+              <div id="setupAnsWrap" class="hidden" style="margin-top:8px;">
+                <input id="setupQuickAnsInput" type="text" placeholder="Teacher-only answer or hint (optional)">
+              </div>
+            </div>
+
+            <!-- Bulk Paste Panel -->
+            <div id="setupQBulk" class="qb-panel hidden">
+              <textarea
+                id="setupBulkInput"
+                rows="4"
+                placeholder="Paste questions (1 per line — optional: Question | Answer)&#10;What is photosynthesis? | Plants making food from sunlight&#10;Give one example of a renewable resource."
+              ></textarea>
+              <div class="bulk-foot">
+                <span id="setupBulkCounter" class="muted-sm">0 questions ready to add</span>
+                <button type="button" id="setupBulkAddBtn" class="btn btn-sky btn-sm">Add All</button>
+              </div>
+            </div>
+
+            <!-- Live Custom Questions List -->
+            <ul id="setupQList" class="custom-q-list hidden"></ul>
+
+            <!-- Saved Set & Opt-In Sample Pack Helpers -->
+            <div class="qb-helper-bar">
+              <div class="qb-helper-links">
+                <button type="button" id="setupLoadSetBtn" class="text-link">📂 Load Saved Set</button>
+                <span class="dot-sep">•</span>
+                <button type="button" id="setupBrowsePacksBtn" class="text-link">✨ + Browse Sample Packs</button>
+              </div>
+              <button type="button" id="setupSaveSetBtn" class="text-link hidden">💾 Save as Reusable Set</button>
+            </div>
+          </div>
+
+          <div id="setupNoQuestionsNote" class="name-only-note hidden">
+            ✨ Running in <strong>Name Picker Only</strong> mode — spin, pop, or race purely to select students aloud. You can add questions anytime mid-class!
+          </div>
+        </div>
+
+        <button type="button" id="launchLobbyBtn" class="btn btn-coral btn-lg full-w">Launch Class Lobby →</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- =====================================================================
+       SCREEN 3: PROJECTOR-READY LOBBY (Big Code + QR + Live Student Wall)
+       ===================================================================== -->
+  <main id="screen-lobby" class="screen full-screen">
+    <header class="slim-topbar">
+      <div class="topbar-left">
+        <span class="brand-mini">🎈 Pop Picker</span>
+        <span class="divider-v"></span>
+        <strong id="lobbyClassName" class="class-title-pill">My Class</strong>
+        <span id="lobbySyncBadge" class="conn-pill live">● Live</span>
+      </div>
+      <div class="topbar-right">
+        <button type="button" id="lobbyQuestionsBtn" class="btn btn-ghost btn-sm">📝 Questions (<span id="lobbyQCount">0</span>)</button>
+        <button type="button" id="lobbySettingsBtn" class="icon-btn" title="Settings &amp; QA" aria-label="Settings">⚙️</button>
+        <button type="button" id="lobbyEndBtn" class="btn btn-danger-soft btn-sm">End Class</button>
+      </div>
+    </header>
+
+    <div class="lobby-grid">
+      <!-- Left: Giant Projector Code & QR -->
+      <section class="surface-card lobby-join-card">
+        <span class="eyebrow">Students scan QR or enter code</span>
+        <div id="lobbyBigCode" class="giant-code">--- ---</div>
+
+        <button type="button" id="lobbyQrBtn" class="qr-projector-box" title="Click to enlarge QR fullscreen">
+          <div id="lobbyQrRender" class="qr-svg-wrap"></div>
+          <span class="qr-caption">🔍 Click to fullscreen QR</span>
+        </button>
+
+        <div class="lobby-copy-row">
+          <button type="button" id="lobbyCopyCodeBtn" class="btn btn-ghost btn-sm">📋 Copy Code</button>
+          <button type="button" id="lobbyCopyLinkBtn" class="btn btn-mint btn-sm">🔗 Copy Join Link</button>
+        </div>
+
+        <!-- Smart Public URL Tip (shown only on localhost or Vercel hash preview URLs) -->
+        <div id="previewUrlTip" class="url-tip hidden" role="note">
+          <div class="url-tip-head">
+            <strong>⚠️ Local / Preview URL Detected</strong>
+            <span id="previewUrlMsg">Student phones may not reach <code>localhost</code> or Vercel preview links. Paste your clean production URL below so QR &amp; links work on phones:</span>
+          </div>
+          <div class="url-tip-row">
+            <input id="publicUrlInput" type="url" placeholder="https://your-site.netlify.app">
+            <button type="button" id="applyPublicUrlBtn" class="btn btn-sun btn-sm">Use URL</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Live Joined Students Wall -->
+      <section class="surface-card lobby-roster-card">
+        <div class="roster-header">
+          <div>
+            <h3 id="lobbyJoinedTitle">0 Students Joined</h3>
+            <small id="lobbyCountersSub" class="muted-sm">Joined: 0 | Active: 0 | Picked: 0</small>
+          </div>
+          <button type="button" id="lobbyLockBtn" class="btn btn-ghost btn-sm" aria-pressed="false">🔓 Open</button>
+        </div>
+
+        <input id="lobbySearchInput" class="search-pill" type="search" placeholder="🔍 Search / filter students..." aria-label="Search students">
+
+        <div id="lobbyStudentWall" class="student-wall lobby-wall" aria-live="polite">
+          <p class="wall-empty">Waiting for students to scan the QR code...<br>Or add names manually below!</p>
+        </div>
+
+        <details id="lobbyManualDrawer" class="manual-drawer">
+          <summary>+ Add Names Manually (No Phones Fallback)</summary>
+          <div class="manual-body">
+            <textarea id="lobbyManualInput" rows="2" placeholder="Paste names separated by commas or new lines (e.g. Mia, Liam, Noah)"></textarea>
+            <button type="button" id="lobbyManualAddBtn" class="btn btn-sky btn-sm full-w">Add to Class Roster</button>
+          </div>
+        </details>
+      </section>
+    </div>
+
+    <!-- Sticky Bottom CTA Bar -->
+    <footer class="lobby-footer">
+      <div class="lobby-footer-info">
+        <span id="lobbyReadyLabel">Ready to play <strong>🎯 Dart Wheel</strong></span>
+        <span class="dot-sep">•</span>
+        <span id="lobbyFooterQLabel">0 custom questions (Name Picker Only)</span>
+      </div>
+      <button type="button" id="startGameStageBtn" class="btn btn-coral btn-lg">
+        Start Game (<span id="startGameCount">0</span>) →
+      </button>
+    </footer>
+  </main>
+
+  <!-- =====================================================================
+       SCREEN 4: STAGE-FIRST GAME VIEW (75–80% Viewport Canvas + Slide Drawers)
+       ===================================================================== -->
+  <main id="screen-game" class="screen full-screen">
+    <header class="slim-topbar">
+      <div class="topbar-left">
+        <button type="button" id="backToLobbyBtn" class="btn btn-ghost btn-sm" title="Return to Lobby">← Lobby</button>
+        <strong id="stageClassName" class="class-title-pill">My Class</strong>
+        <button type="button" id="stageCodeQrBtn" class="code-qr-chip" title="Show QR Code for latecomers">
+          <span id="stageSyncDot" class="status-dot live"></span>
+          <strong id="stageCodeText">--- ---</strong>
+          <span>📱 QR</span>
+        </button>
+      </div>
+
+      <!-- 3-Game Mode Switcher Pills -->
+      <nav class="stage-game-tabs" role="tablist" aria-label="Switch game mode">
+        <button type="button" class="stage-tab active" data-game="dart-wheel" role="tab" aria-selected="true">🎯 Dart Wheel</button>
+        <button type="button" class="stage-tab" data-game="balloon-pop" role="tab" aria-selected="false">🎈 Balloon Pop</button>
+        <button type="button" class="stage-tab" data-game="sprint-race" role="tab" aria-selected="false">🏁 Sprint Race</button>
+      </nav>
+
+      <!-- Slim Right Drawer & Audio Controls -->
+      <div class="topbar-right">
+        <button type="button" id="openStudentsDrawerBtn" class="btn btn-ghost btn-sm">
+          👥 Students <span id="stageStudentBadge" class="chip-count">0</span>
+        </button>
+        <button type="button" id="openQuestionsDrawerBtn" class="btn btn-ghost btn-sm">
+          📝 Questions <span id="stageQuestionBadge" class="chip-count">0</span>
+        </button>
+        <button type="button" id="soundToggleBtn" class="icon-btn" aria-pressed="true" title="Mute / Unmute">🔊</button>
+        <button type="button" id="stageSettingsBtn" class="icon-btn" title="Settings &amp; QA" aria-label="Settings">⚙️</button>
+      </div>
+    </header>
+
+    <!-- Main Full-Stage Game Arena (75–80% Viewport!) -->
+    <section id="gameStage" class="surface-card stage-arena" aria-label="Active Game Arena"></section>
+  </main>
+
+  <!-- =====================================================================
+       SLIDE-OUT DRAWERS (Students & Questions — Zero Stage Clutter!)
+       ===================================================================== -->
+  <div id="drawerBackdrop" class="drawer-backdrop hidden" aria-hidden="true"></div>
+
+  <!-- Slide-out Drawer: Students -->
+  <aside id="studentsDrawer" class="drawer hidden" aria-label="Live Class Roster">
+    <header class="drawer-head">
+      <div>
+        <h3>👥 Live Students</h3>
+        <small id="drawerCounters" class="muted-sm">Joined: 0 | Active: 0 | Picked: 0</small>
+      </div>
+      <button type="button" class="icon-btn" data-close-drawer aria-label="Close Students Drawer">✕</button>
+    </header>
+
+    <div class="drawer-body">
+      <div class="drawer-actions-row">
+        <button type="button" id="drawerLockBtn" class="btn btn-ghost btn-sm" aria-pressed="false">🔓 Open</button>
+        <button type="button" id="drawerResetPoolBtn" class="btn btn-ghost btn-sm">🔄 Reset Picked Pool</button>
+      </div>
+
+      <input id="drawerSearchInput" class="search-pill" type="search" placeholder="🔍 Search / filter students..." aria-label="Filter students">
+
+      <div id="drawerStudentWall" class="student-wall drawer-wall"></div>
+
+      <details class="manual-drawer">
+        <summary>+ Add Names Manually</summary>
+        <div class="manual-body">
+          <textarea id="drawerManualInput" rows="2" placeholder="Paste names (commas or new lines)"></textarea>
+          <button type="button" id="drawerManualAddBtn" class="btn btn-sky btn-sm full-w">Add to Roster</button>
+        </div>
+      </details>
+    </div>
+  </aside>
+
+  <!-- Slide-out Drawer: Questions (Custom-First Builder + Saved Sets + Sample Packs) -->
+  <aside id="questionsDrawer" class="drawer drawer-wide hidden" aria-label="Question Manager">
+    <header class="drawer-head">
+      <div>
+        <h3>📝 Class Questions</h3>
+        <small id="drawerQProgress" class="muted-sm">Remaining: 0 / 0</small>
+      </div>
+      <button type="button" class="icon-btn" data-close-drawer aria-label="Close Questions Drawer">✕</button>
+    </header>
+
+    <div class="drawer-body">
+      <!-- Mode Toggle: My Questions vs Name Picker Only -->
+      <div class="segmented" role="tablist">
+        <button type="button" class="seg-btn active" data-drawer-qmode="custom">✍️ My Questions</button>
+        <button type="button" class="seg-btn" data-drawer-qmode="none">✨ Name Picker Only</button>
+      </div>
+
+      <div id="drawerCustomArea">
+        <!-- Reveal Style & Shuffle Bar -->
+        <div class="drawer-meta-bar">
+          <label class="mini-inline-select">
+            <span>Reveal:</span>
+            <select id="drawerRevealStyle" aria-label="Question reveal style">
+              <option value="cards">🃏 3 Mystery Cards</option>
+              <option value="instant">⚡ Instant Question</option>
+            </select>
+          </label>
+          <button type="button" id="drawerShuffleBtn" class="btn btn-ghost btn-sm">🔀 Shuffle &amp; Restart</button>
+        </div>
+
+        <!-- Quick Add / Bulk Paste Tabs -->
+        <div class="qb-tabs">
+          <button type="button" class="qb-tab active" data-drawer-qtab="single">Quick Add</button>
+          <button type="button" class="qb-tab" data-drawer-qtab="bulk">📋 Bulk Paste</button>
+          <button type="button" class="qb-tab" data-drawer-qtab="io">💾 Sets &amp; JSON</button>
+        </div>
+
+        <!-- Tab 1: Quick Add -->
+        <div id="drawerQSingle" class="qb-panel">
+          <input type="hidden" id="drawerEditQId" value="">
+          <div class="quick-add-row">
+            <input id="drawerQuickQInput" type="text" placeholder="Type a question and press Enter...">
+            <button type="button" id="drawerQuickAddBtn" class="btn btn-sky btn-sm">Add</button>
+          </div>
+          <div class="quick-sub-row">
+            <button type="button" id="drawerToggleAnsBtn" class="text-link">+ Add optional answer / hint</button>
+            <button type="button" id="drawerCancelEditBtn" class="text-link hidden">Cancel edit</button>
+          </div>
+          <div id="drawerAnsWrap" class="hidden" style="margin-top:8px;">
+            <input id="drawerQuickAnsInput" type="text" placeholder="Teacher-only answer or hint (optional)">
+          </div>
+        </div>
+
+        <!-- Tab 2: Bulk Paste -->
+        <div id="drawerQBulk" class="qb-panel hidden">
+          <textarea
+            id="drawerBulkInput"
+            rows="4"
+            placeholder="Paste questions (1 per line, optional: Question | Answer)"
+          ></textarea>
+          <div class="bulk-foot">
+            <span id="drawerBulkCounter" class="muted-sm">0 questions ready to add</span>
+            <button type="button" id="drawerBulkAddBtn" class="btn btn-sky btn-sm">Add All</button>
+          </div>
+        </div>
+
+        <!-- Tab 3: Saved Sets & JSON -->
+        <div id="drawerQIo" class="qb-panel hidden">
+          <div class="save-set-row">
+            <input id="drawerSaveSetName" type="text" placeholder="Set name (e.g. Recitation Week 4)">
+            <button type="button" id="drawerSaveSetBtn" class="btn btn-mint btn-sm">Save Set</button>
+          </div>
+          <div class="io-btn-row">
+            <button type="button" id="drawerOpenSetsBtn" class="btn btn-ghost btn-sm">📂 Load Saved Set</button>
+            <button type="button" id="drawerBrowsePacksBtn" class="btn btn-ghost btn-sm">✨ + Sample Packs</button>
+          </div>
+          <div class="io-btn-row">
+            <button type="button" id="drawerExportJsonBtn" class="btn btn-ghost btn-sm">⬇ Export JSON</button>
+            <label class="btn btn-ghost btn-sm file-label">
+              ⬆ Import JSON
+              <input type="file" id="drawerImportJsonInput" accept="application/json,.json" hidden>
+            </label>
+          </div>
+        </div>
+
+        <!-- Active Questions List -->
+        <div class="drawer-list-head">
+          <strong id="drawerListTitle">Active Deck (0)</strong>
+          <button type="button" id="drawerBrowsePacksInline" class="text-link">+ Browse Sample Packs</button>
+        </div>
+        <ul id="drawerQList" class="custom-q-list drawer-q-list"></ul>
+      </div>
+
+      <div id="drawerNameOnlyBox" class="name-only-note hidden">
+        ✨ <strong>Name Picker Only</strong> is active. No questions will be shown after picking a student—switch back to <em>My Questions</em> anytime!
+      </div>
+    </div>
+  </aside>
+
+  <!-- =====================================================================
+       SCREEN 5: ULTRA-SIMPLE STUDENT JOIN (Smart 1-Tap QR Mode + Manual Mode)
+       ===================================================================== -->
+  <main id="screen-join" class="screen mobile-screen">
+    <div class="surface-card join-card">
+      <header class="join-top">
+        <button type="button" id="joinBackBtn" class="text-link">← Home</button>
+        <span class="mini-tag">📱 Student Join</span>
+      </header>
+
+      <!-- Smart QR Landing Pill (shown automatically when ?code=XXXXXX is present!) -->
+      <div id="qrJoinBanner" class="qr-join-banner hidden">
+        <div class="qr-join-info">
+          <span class="qr-join-kicker">Joining Class</span>
+          <strong id="qrJoinClassLabel">Live Class (<span id="qrJoinCodeDisplay">--- ---</span>)</strong>
+        </div>
+        <button type="button" id="changeCodeLink" class="text-link">Change code</button>
+      </div>
+
+      <h2 id="joinHeading" class="join-heading">Join Your Class</h2>
 
       <form id="joinForm" novalidate>
-        <label for="joinCodeInput">6-Character Class Code</label>
-        <input
-          id="joinCodeInput"
-          class="code-input"
-          type="text"
-          maxlength="6"
-          placeholder="e.g. K7M4XP"
-          autocomplete="off"
-          autocapitalize="characters"
-          spellcheck="false"
-          required
-        >
+        <!-- Code Box (hidden in Smart QR Mode unless user taps "Change code") -->
+        <div id="manualCodeGroup" class="form-group">
+          <label for="joinCodeInput">6-Character Class Code</label>
+          <input
+            id="joinCodeInput"
+            class="code-input"
+            type="text"
+            maxlength="6"
+            placeholder="K7P9QX"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            required
+          >
+        </div>
 
-        <label for="joinNameInput">Your Display Name</label>
-        <input
-          id="joinNameInput"
-          type="text"
-          maxlength="24"
-          placeholder="e.g. Mia"
-          autocomplete="off"
-          required
-        >
+        <!-- Single Big Name Input -->
+        <div class="form-group">
+          <label for="joinNameInput">Your Name</label>
+          <input
+            id="joinNameInput"
+            class="name-big-input"
+            type="text"
+            maxlength="24"
+            placeholder="Enter your name"
+            autocomplete="off"
+            required
+          >
+        </div>
 
-        <label>Pick Your Avatar <span class="label-muted">(optional)</span></label>
-        <div id="avatarPicker" class="avatar-grid" role="radiogroup" aria-label="Choose an emoji avatar"></div>
+        <!-- Compact 1-Row Quick Avatar Picker -->
+        <div class="form-group">
+          <label>Quick Avatar</label>
+          <div id="avatarStrip" class="avatar-strip" role="radiogroup" aria-label="Choose avatar"></div>
+        </div>
 
-        <p id="joinError" class="error" role="alert"></p>
-        <button type="submit" id="joinSubmitBtn" class="btn mint">Join Class! 🎉</button>
+        <p id="joinError" class="error-text" role="alert"></p>
+        <button type="submit" id="joinSubmitBtn" class="btn btn-mint btn-lg full-w">Join Class →</button>
       </form>
     </div>
   </main>
 
   <!-- =====================================================================
-       SCREEN 3: STUDENT MOBILE VIEW (Mobile-First, Zero Teacher Controls)
+       SCREEN 6: STUDENT MOBILE WAITING & LIVE VIEW (100dvh, Zero Host Chrome)
        ===================================================================== -->
-  <main id="screen-student" class="screen">
+  <main id="screen-student" class="screen mobile-screen">
     <div class="student-shell">
-      <header class="student-topbar">
+      <header class="surface-card student-topbar">
         <div class="student-me">
           <span id="stuAvatar" class="stu-avatar">🦊</span>
-          <div>
+          <div class="stu-meta">
             <strong id="stuName">Student</strong>
-            <small>Room <span id="stuCode">------</span></small>
+            <small id="stuClassMeta">My Class • <span id="stuCode">------</span></small>
           </div>
         </div>
-        <div class="student-top-actions">
-          <span id="stuConnPill" class="conn-pill live">● Connected</span>
-          <button type="button" id="stuLeaveBtn" class="btn ghost xs">Leave</button>
+        <div class="student-top-right">
+          <span id="stuConnPill" class="conn-pill live">● Live</span>
+          <button type="button" id="stuLeaveBtn" class="btn btn-ghost btn-xs">Leave</button>
         </div>
       </header>
 
-      <section class="student-main-card">
-        <div id="stuGameChip" class="stu-game-chip">🎯 Dart Wheel</div>
-        <div class="stu-pulse-ring" aria-hidden="true">
+      <section class="surface-card student-live-card">
+        <div id="stuGameChip" class="stu-phase-pill">🎯 Dart Wheel</div>
+        <div class="stu-avatar-stage" aria-hidden="true">
           <span id="stuBigAvatar">🦊</span>
         </div>
         <h2 id="stuHeadline">You're in!</h2>
-        <p id="stuStatusText" class="stu-status-text">Watch the main screen...</p>
-        <div id="stuPickedNotice" class="stu-picked-pill hidden">✓ You've already had a turn this round — cheering on classmates!</div>
+        <p id="stuStatusText" class="stu-status">Waiting for teacher...</p>
+        <div id="stuPickedNotice" class="stu-picked-badge hidden">✓ You've already had a turn this round!</div>
       </section>
 
-      <p class="stu-audio-note">🔇 Background music is muted on student phones for a peaceful classroom.</p>
+      <p class="stu-mute-note">🔇 Background music is muted on student phones.</p>
     </div>
 
-    <!-- Full-Screen "IT'S YOUR TURN!" Celebratory Student Takeover -->
+    <!-- Celebratory Full-Screen "YOU WERE PICKED!" Takeover -->
     <div id="studentTurnOverlay" class="turn-overlay hidden" role="dialog" aria-live="assertive">
       <div id="stuConfetti" class="confetti"></div>
-      <div class="turn-card">
-        <div class="turn-badge">🎉 IT'S YOUR TURN! 🎉</div>
+      <div class="surface-card turn-card">
+        <div class="turn-pill">🎉 YOU WERE PICKED! 🎉</div>
         <div id="stuTurnAvatar" class="turn-avatar">🦊</div>
         <h2 id="stuTurnName">Mia</h2>
 
-        <!-- Tappable 3 Mystery Cards on student phone -->
         <div id="stuCardsStage" class="hidden">
           <p class="turn-prompt">Tap a mystery card to reveal your question!</p>
-          <div class="numbers stu-numbers">
-            <button type="button" class="num-card stu-num-card" data-stu-card="0">1</button>
-            <button type="button" class="num-card stu-num-card" data-stu-card="1">2</button>
-            <button type="button" class="num-card stu-num-card" data-stu-card="2">3</button>
+          <div class="mystery-cards stu-cards">
+            <button type="button" class="mystery-card stu-num-card" data-stu-card="0">1</button>
+            <button type="button" class="mystery-card stu-num-card" data-stu-card="1">2</button>
+            <button type="button" class="mystery-card stu-num-card" data-stu-card="2">3</button>
           </div>
         </div>
 
-        <!-- Revealed Question on student phone (never shows teacher-only answer) -->
         <div id="stuQuestionStage" class="hidden">
-          <span id="stuQCategory" class="q-cat-pill">Icebreakers</span>
+          <span id="stuQCategory" class="q-cat-tag">Question</span>
           <p id="stuQText" class="turn-q-text"></p>
           <div id="stuTimerWrap" class="timer hidden">
             <div id="stuTimerFill" class="timer-fill"></div>
@@ -176,332 +568,205 @@
           </div>
         </div>
 
-        <!-- Name-only celebration (when question mode is off) -->
         <div id="stuNameOnlyStage" class="hidden">
-          <p class="turn-prompt">You've been selected! Look up at your teacher!</p>
+          <p class="turn-prompt">It's your turn! Look up at the main screen!</p>
         </div>
       </div>
     </div>
 
-    <!-- Student Kicked / Class Ended Overlay -->
-    <div id="studentNoticeOverlay" class="reveal hidden" role="alertdialog">
-      <div class="reveal-box compact-box">
-        <div class="notice-icon" id="stuNoticeIcon">👋</div>
+    <!-- Student Notice Overlay (Kicked / Class Ended) -->
+    <div id="studentNoticeOverlay" class="modal-backdrop hidden" role="alertdialog">
+      <div class="surface-card modal-box compact-modal">
+        <div class="modal-icon" id="stuNoticeIcon">👋</div>
         <h2 id="stuNoticeTitle">Class Ended</h2>
-        <p id="stuNoticeMsg" class="sub">Your teacher has ended this session.</p>
-        <button type="button" id="stuNoticeOkBtn" class="btn mint">Back to Home</button>
+        <p id="stuNoticeMsg" class="muted">Your teacher has ended this class.</p>
+        <button type="button" id="stuNoticeOkBtn" class="btn btn-mint full-w">Back to Home</button>
       </div>
     </div>
   </main>
 
   <!-- =====================================================================
-       SCREEN 4: HOST LIVE DASHBOARD (Projector-Friendly Classroom Hub)
+       MODAL: WINNER & QUESTION REVEAL (Synchronized Host ↔ Picked Student)
        ===================================================================== -->
-  <main id="screen-host" class="screen host-screen">
-    <!-- Top Bar (all tools live cleanly inside header — zero floating overlap!) -->
-    <header class="host-header">
-      <div class="host-brand-group">
-        <span class="host-logo">🎈 Pop Picker</span>
-        <span id="hostSyncBadge" class="conn-pill live">● Live</span>
-        <div class="header-code-pill">
-          <span class="code-label">CODE</span>
-          <strong id="hostCodeTop">------</strong>
-          <button type="button" id="copyCodeTopBtn" class="icon-chip" title="Copy Class Code" aria-label="Copy Class Code">📋</button>
-          <button type="button" id="copyLinkTopBtn" class="icon-chip" title="Copy Join Link" aria-label="Copy Join Link">🔗</button>
-          <button type="button" id="openQrTopBtn" class="icon-chip" title="Enlarge QR Code" aria-label="Enlarge QR Code">📱 QR</button>
-        </div>
-      </div>
-
-      <div class="host-header-actions">
-        <button type="button" id="openQuestionsBtn" class="btn ghost xs q-bank-btn">
-          📚 Questions <span id="headerDeckCount" class="count-chip">50/50</span>
-        </button>
-        <button type="button" id="soundToggleBtn" class="tool-circle" aria-pressed="true" title="Mute / Unmute">🔊</button>
-        <button type="button" id="settingsOpenBtn" class="tool-circle" title="Audio Settings" aria-label="Audio Settings">⚙️</button>
-        <button type="button" id="endClassBtn" class="btn danger-soft xs">End Class</button>
-      </div>
-    </header>
-
-    <!-- Game Mode Switcher & Round Options Bar -->
-    <nav class="mode-strip" aria-label="Game modes and round settings">
-      <div class="game-tabs" role="tablist" aria-label="Select Game">
-        <button type="button" class="game-tab active" data-game="dart-wheel" role="tab" aria-selected="true">🎯 Dart Wheel</button>
-        <button type="button" class="game-tab" data-game="balloon-pop" role="tab" aria-selected="false">🎈 Pop Picker</button>
-        <button type="button" class="game-tab" data-game="sprint-race" role="tab" aria-selected="false">🏁 Turbo Sprint Race</button>
-      </div>
-
-      <div class="round-controls">
-        <label class="inline-select">
-          <span>Reveal:</span>
-          <select id="revealModeSelect" aria-label="Question reveal mode">
-            <option value="cards">🃏 3 Mystery Cards</option>
-            <option value="instant">⚡ Instant Question</option>
-            <option value="none">✨ Name Only</option>
-          </select>
-        </label>
-        <label class="inline-select">
-          <span>Timer:</span>
-          <select id="timerSelect" aria-label="Answer timer">
-            <option value="0">Off</option>
-            <option value="15">15s</option>
-            <option value="30" selected>30s</option>
-            <option value="60">60s</option>
-          </select>
-        </label>
-      </div>
-    </nav>
-
-    <!-- Two-Column Workspace: Game Arena + Live Student Wall -->
-    <div class="host-workspace">
-      <section id="gameStage" class="game-stage" aria-label="Active Game Arena"></section>
-
-      <aside class="roster-panel" aria-label="Live Class Roster">
-        <!-- Live Join Box with Scannable QR -->
-        <div class="join-box">
-          <button type="button" id="qrThumbBtn" class="qr-thumb" title="Click to enlarge QR code for projector">
-            <div id="qrThumbBox" class="qr-render"></div>
-            <span class="qr-zoom-hint">🔍 Enlarge</span>
-          </button>
-          <div class="join-box-info">
-            <span class="join-kicker">Students join with code:</span>
-            <div id="hostCodeSide" class="big-code">------</div>
-            <div class="join-box-btns">
-              <button type="button" id="copyCodeBtn" class="btn ghost xs">Copy Code</button>
-              <button type="button" id="copyLinkBtn" class="btn mint xs">Copy Link</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Live Student Wall -->
-        <div class="roster-head">
-          <div class="roster-counters">
-            <h3 id="joinedCounter">Joined: 0 | Active: 0 | Picked: 0</h3>
-          </div>
-          <button type="button" id="lockRoomBtn" class="btn ghost xs" aria-pressed="false" title="Lock or unlock room">🔓 Open</button>
-        </div>
-
-        <input
-          id="rosterSearchInput"
-          class="roster-search"
-          type="search"
-          placeholder="🔍 Search / filter students..."
-          aria-label="Search or filter students"
-        >
-
-        <div id="studentWall" class="student-wall" aria-live="polite">
-          <p class="wall-empty">Waiting for students to join...<br>Or add names below!</p>
-        </div>
-
-        <!-- Roster Controls -->
-        <div class="roster-controls">
-          <label class="toggle-row">
-            <input type="checkbox" id="removeAfterPickToggle" checked>
-            <span>Remove student after being picked</span>
-          </label>
-          <div class="roster-btn-row">
-            <button type="button" id="resetPoolBtn" class="btn ghost xs">🔄 Reset Picked Pool</button>
-          </div>
-        </div>
-
-        <!-- Collapsible Manual / Bulk Paste Fallback Drawer -->
-        <details id="manualDrawer" class="manual-drawer">
-          <summary>+ Add / Bulk Paste Names</summary>
-          <div class="manual-drawer-body">
-            <textarea
-              id="manualNamesInput"
-              rows="3"
-              placeholder="Paste names separated by commas or new lines (e.g. Mia, Liam, Noah)"
-            ></textarea>
-            <button type="button" id="manualAddBtn" class="btn mint xs full-w">Add to Live Roster</button>
-          </div>
-        </details>
-      </aside>
-    </div>
-  </main>
-
-  <!-- =====================================================================
-       MODAL 1: WINNER & QUESTION REVEAL (Synchronized Host ↔ Student)
-       ===================================================================== -->
-  <div id="revealModal" class="reveal hidden" role="dialog" aria-modal="true" aria-live="polite">
+  <div id="revealModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-live="polite">
     <div id="hostConfetti" class="confetti"></div>
-    <div class="reveal-box reveal-wide">
-      <p class="cheer">🎉 Selected Student 🎉</p>
-      <div class="winner-banner">
+    <div class="surface-card modal-box reveal-modal">
+      <span class="eyebrow">🎉 Selected Student</span>
+      <div class="winner-hero">
         <span id="revealWinnerAvatar" class="winner-avatar">🦊</span>
         <h2 id="revealWinnerName" class="winner-name">Mia</h2>
       </div>
 
-      <!-- Stage 1: 3 Mystery Cards ("Pick a Number 1, 2, 3") -->
+      <!-- Stage 1: 3 Mystery Cards -->
       <div id="revealCardsStage" class="hidden">
-        <p id="revealCardsPrompt" class="sub">Choose a mystery card — click here or let the student tap on their phone!</p>
-        <div class="numbers">
-          <button type="button" class="num-card host-num-card" data-host-card="0" aria-label="Pick mystery card 1">1</button>
-          <button type="button" class="num-card host-num-card" data-host-card="1" aria-label="Pick mystery card 2">2</button>
-          <button type="button" class="num-card host-num-card" data-host-card="2" aria-label="Pick mystery card 3">3</button>
+        <p id="revealCardsPrompt" class="muted">Tap a card here—or let the student tap on their phone!</p>
+        <div class="mystery-cards">
+          <button type="button" class="mystery-card host-num-card" data-host-card="0" aria-label="Mystery card 1">1</button>
+          <button type="button" class="mystery-card host-num-card" data-host-card="1" aria-label="Mystery card 2">2</button>
+          <button type="button" class="mystery-card host-num-card" data-host-card="2" aria-label="Mystery card 3">3</button>
         </div>
       </div>
 
       <!-- Stage 2: Question Revealed -->
       <div id="revealQuestionStage" class="hidden">
-        <div class="q-meta-row">
-          <span id="revealCardNumBadge" class="q-badge hidden">Card #1</span>
-          <span id="revealCategoryBadge" class="q-cat-pill">Classroom Icebreakers</span>
-          <span id="revealDeckLeftBadge" class="q-left-pill">Unused: 49 / 50</span>
+        <div class="q-meta-pills">
+          <span id="revealCardNumBadge" class="pill-sun hidden">Card #1</span>
+          <span id="revealCategoryBadge" class="pill-soft">Custom</span>
+          <span id="revealDeckLeftBadge" class="pill-mint">Remaining: 8 / 12</span>
         </div>
-        <h3 id="revealQText" class="q-text"></h3>
+        <h3 id="revealQText" class="reveal-q-text"></h3>
 
         <div id="hostTimerWrap" class="timer hidden">
           <div id="hostTimerFill" class="timer-fill"></div>
           <span id="hostTimerText" class="timer-text">30s</span>
         </div>
 
-        <div id="hostAnswerBox" class="answer hidden">
+        <div id="hostAnswerBox" class="answer-box hidden">
           <strong>Teacher Answer / Hint:</strong>
           <span id="hostAnswerText"></span>
         </div>
       </div>
 
-      <!-- Stage 3: Deck Exhausted Prompt -->
-      <div id="revealDeckEmptyStage" class="deck-empty-box hidden">
-        <p>Every question in the active deck has been used! Shuffle to start a fresh non-repeating cycle.</p>
-        <button type="button" id="revealShuffleBtn" class="btn sun small">🔀 Shuffle &amp; Reset Deck</button>
+      <!-- Stage 3: All Custom Questions Used -->
+      <div id="revealDeckEmptyStage" class="deck-done-box hidden">
+        <p><strong>All questions used!</strong> Add more questions or shuffle to restart your deck.</p>
+        <div class="row">
+          <button type="button" id="revealAddMoreQBtn" class="btn btn-ghost btn-sm">+ Add Questions</button>
+          <button type="button" id="revealShuffleBtn" class="btn btn-sun btn-sm">🔀 Shuffle &amp; Restart</button>
+        </div>
       </div>
 
-      <div class="reveal-footer-actions">
-        <button type="button" id="toggleAnswerBtn" class="btn sun small hidden">👁 Reveal Answer</button>
-        <button type="button" id="nextRoundBtn" class="btn mint">Next Round →</button>
+      <!-- Stage 4: Name Picker Only Subtle Hint -->
+      <div id="revealNameOnlyHint" class="name-only-winner-foot hidden">
+        <button type="button" id="revealQuickAddQLink" class="text-link">+ Add questions for future rounds</button>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" id="toggleAnswerBtn" class="btn btn-sun btn-sm hidden">👁 Reveal Answer</button>
+        <button type="button" id="nextRoundBtn" class="btn btn-mint btn-lg">Next Round →</button>
       </div>
     </div>
   </div>
 
   <!-- =====================================================================
-       MODAL 2: FULL QUESTION BANK MANAGER
+       MODAL: OPT-IN SAMPLE PACKS BROWSER
        ===================================================================== -->
-  <div id="questionModal" class="reveal hidden" role="dialog" aria-modal="true" aria-label="Question Bank Manager">
-    <div class="reveal-box qm-box">
-      <header class="qm-head">
+  <div id="samplePacksModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Browse Sample Question Packs">
+    <div class="surface-card modal-box packs-modal">
+      <header class="modal-head">
         <div>
-          <h2>📚 Question Bank</h2>
-          <p class="qm-sub">
-            <span id="qmUnusedBadge" class="qm-pill">Unused Questions: 50 / 50</span>
-            <button type="button" id="qmShuffleResetBtn" class="link">🔀 Shuffle &amp; Reset Deck</button>
-          </p>
+          <h2>✨ Sample Question Packs</h2>
+          <p class="muted-sm">Optional starter packs—preview and import only what you need.</p>
         </div>
-        <button type="button" id="qmCloseBtn" class="tool-circle" aria-label="Close Question Manager">✕</button>
+        <button type="button" id="packsCloseBtn" class="icon-btn" aria-label="Close">✕</button>
+      </header>
+      <div id="samplePacksGrid" class="packs-grid"></div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       MODAL: REUSABLE SAVED QUESTION SETS
+       ===================================================================== -->
+  <div id="savedSetsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Saved Question Sets">
+    <div class="surface-card modal-box sets-modal">
+      <header class="modal-head">
+        <div>
+          <h2>📂 Saved Question Sets</h2>
+          <p class="muted-sm">Reuse your custom decks across classes in one click.</p>
+        </div>
+        <button type="button" id="setsCloseBtn" class="icon-btn" aria-label="Close">✕</button>
+      </header>
+      <ul id="savedSetsList" class="saved-sets-list"></ul>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       MODAL: FULLSCREEN PROJECTOR QR CODE
+       ===================================================================== -->
+  <div id="qrModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Projector Join QR Code">
+    <div class="surface-card modal-box qr-modal">
+      <span class="eyebrow">📱 Scan with phone camera to join</span>
+      <h2 id="qrModalClassName">My Class</h2>
+      <div id="qrLargeBox" class="qr-large-frame"></div>
+      <div id="qrLargeCode" class="giant-code">--- ---</div>
+      <p id="qrLargeUrl" class="qr-url-caption"></p>
+      <div class="row">
+        <button type="button" id="qrModalCopyLinkBtn" class="btn btn-mint">🔗 Copy Join Link</button>
+        <button type="button" id="qrModalCloseBtn" class="btn btn-ghost">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       MODAL: SETTINGS & STRESS-TEST QA (Host)
+       ===================================================================== -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Class Settings">
+    <div class="surface-card modal-box settings-modal">
+      <header class="modal-head">
+        <h2>⚙️ Class Settings</h2>
+        <button type="button" id="settingsCloseBtn" class="icon-btn" aria-label="Close">✕</button>
       </header>
 
-      <div class="qm-deck-bar">
-        <label for="qmActiveDeck">Active Game Deck:</label>
-        <select id="qmActiveDeck"></select>
-      </div>
+      <div class="settings-section">
+        <label class="switch-row">
+          <input type="checkbox" id="removeAfterPickToggle" checked>
+          <span><strong>Remove student after being picked</strong><small>Fair rotation until everyone has a turn</small></span>
+        </label>
 
-      <div class="qm-tabs" role="tablist">
-        <button type="button" class="qm-tab active" data-qm-tab="browse">Browse &amp; Edit</button>
-        <button type="button" class="qm-tab" data-qm-tab="add">+ Add Single</button>
-        <button type="button" class="qm-tab" data-qm-tab="bulk">📋 Bulk Paste</button>
-        <button type="button" class="qm-tab" data-qm-tab="io">💾 Export / Import</button>
-      </div>
-
-      <!-- Tab 1: Browse -->
-      <div id="qmTabBrowse" class="qm-panel">
-        <div class="qm-filter-row">
-          <input id="qmSearchInput" type="search" placeholder="Search questions...">
-          <select id="qmFilterCategory" aria-label="Filter by category"></select>
+        <div class="form-group">
+          <label for="timerSelect">Answer Countdown Timer</label>
+          <select id="timerSelect">
+            <option value="0">Off</option>
+            <option value="15">15 seconds</option>
+            <option value="30" selected>30 seconds</option>
+            <option value="60">60 seconds</option>
+          </select>
         </div>
-        <ul id="qmList" class="qm-list"></ul>
-      </div>
 
-      <!-- Tab 2: Add Single -->
-      <div id="qmTabAdd" class="qm-panel hidden">
-        <form id="qmAddForm">
-          <input type="hidden" id="qmEditId" value="">
-          <label for="qmText">Question Text</label>
-          <textarea id="qmText" rows="3" placeholder="Type your classroom question..." required></textarea>
-
-          <label for="qmCategory">Category Tag</label>
-          <input id="qmCategory" list="qmCategorySuggestions" placeholder="e.g. Biology, Classroom Icebreakers, Quiz 1">
-          <datalist id="qmCategorySuggestions"></datalist>
-
-          <label for="qmAnswer">Optional Answer / Teacher Hint <span class="label-muted">(visible only to teacher)</span></label>
-          <input id="qmAnswer" type="text" placeholder="Leave blank for open-ended questions">
-
-          <div class="row">
-            <button type="submit" id="qmSaveSingleBtn" class="btn mint">Add Question</button>
-            <button type="button" id="qmCancelEditBtn" class="btn ghost hidden">Cancel Edit</button>
-          </div>
-        </form>
-      </div>
-
-      <!-- Tab 3: Bulk Paste Import -->
-      <div id="qmTabBulk" class="qm-panel hidden">
-        <label for="qmBulkCategory">Category for Imported Questions</label>
-        <input id="qmBulkCategory" list="qmCategorySuggestions" value="My Custom Questions">
-
-        <label for="qmBulkInput">Paste 10–50 Questions (one per line — optional <code>Question | Answer</code>)</label>
-        <textarea
-          id="qmBulkInput"
-          rows="7"
-          placeholder="What is photosynthesis? | Plants turning sunlight into chemical energy&#10;Name one renewable energy source.&#10;Why do seasons change on Earth? | The tilt of Earth's axis"
-        ></textarea>
-        <button type="button" id="qmBulkImportBtn" class="btn coral">Import All Questions</button>
-      </div>
-
-      <!-- Tab 4: Export / Import JSON -->
-      <div id="qmTabIo" class="qm-panel hidden">
-        <p class="sub" style="text-align:left;margin-bottom:12px;">Back up your custom decks or share them with fellow teachers as JSON.</p>
-        <div class="io-actions">
-          <button type="button" id="qmExportJsonBtn" class="btn mint">⬇ Export All Questions (.json)</button>
-          <label class="btn ghost file-btn">
-            ⬆ Import Questions (.json)
-            <input type="file" id="qmImportJsonInput" accept="application/json,.json" hidden>
-          </label>
-          <button type="button" id="qmRestoreStartersBtn" class="btn ghost">↺ Restore Built-in Starter Decks</button>
+        <div class="form-group">
+          <label for="musicVol">Background Music Volume <span class="label-opt">(Host only)</span></label>
+          <input id="musicVol" type="range" min="0" max="100" value="45">
         </div>
+        <div class="form-group">
+          <label for="sfxVol">Sound Effects Volume</label>
+          <input id="sfxVol" type="range" min="0" max="100" value="80">
+        </div>
+        <button type="button" id="muteAllBtn" class="btn btn-ghost btn-sm full-w">Mute All Sounds</button>
       </div>
-    </div>
-  </div>
 
-  <!-- =====================================================================
-       MODAL 3: ENLARGED PROJECTOR QR CODE
-       ===================================================================== -->
-  <div id="qrModal" class="reveal hidden" role="dialog" aria-modal="true" aria-label="Join QR Code">
-    <div class="reveal-box qr-modal-box">
-      <h2>📱 Scan to Join Class</h2>
-      <div id="qrLargeBox" class="qr-large-render"></div>
-      <div class="qr-large-code" id="qrLargeCode">------</div>
-      <p id="qrLargeUrl" class="qr-url-text"></p>
-      <div class="row">
-        <button type="button" id="qrModalCopyLinkBtn" class="btn mint">Copy Join Link</button>
-        <button type="button" id="qrModalCloseBtn" class="btn ghost">Close</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- =====================================================================
-       MODAL 4: AUDIO SETTINGS & STRESS-TEST QA (Host)
-       ===================================================================== -->
-  <div id="settingsModal" class="reveal hidden" role="dialog" aria-modal="true" aria-label="Settings and Stress Test">
-    <div class="reveal-box settings-box">
-      <h2>⚙️ Settings &amp; Classroom QA</h2>
-      <label for="musicVol">Background Music Volume (Host only)</label>
-      <input id="musicVol" type="range" min="0" max="100" value="45">
-      <label for="sfxVol">Sound Effects Volume</label>
-      <input id="sfxVol" type="range" min="0" max="100" value="80">
-      <button type="button" id="muteAllBtn" class="btn ghost">Mute All Sounds</button>
-
-      <div class="qa-box">
+      <div class="qa-section">
         <h3>🧪 Crowd Stress-Test Mode</h3>
-        <p class="qa-desc">Test your projector layout &amp; 60fps games before class with simulated students. Real joined students are never affected.</p>
+        <p class="muted-sm">Preview 60+ students on your projector before class. Real students are never affected.</p>
         <div class="row">
-          <button type="button" id="sim60BotsBtn" class="btn sun small">+ Simulate 60 Students</button>
-          <button type="button" id="clearBotsBtn" class="btn danger-soft small">Clear Test Bots</button>
+          <button type="button" id="sim60BotsBtn" class="btn btn-sun btn-sm">+ Simulate 60 Students</button>
+          <button type="button" id="clearBotsBtn" class="btn btn-danger-soft btn-sm">Clear Test Bots</button>
         </div>
       </div>
 
-      <button type="button" id="settingsCloseBtn" class="btn mint">Done</button>
+      <div class="settings-foot">
+        <button type="button" id="settingsEndClassBtn" class="btn btn-danger-soft btn-sm">End Class Session</button>
+        <button type="button" id="settingsDoneBtn" class="btn btn-mint btn-sm">Done</button>
+      </div>
     </div>
   </div>
 
-  <script type="module" src="script.js?v=7"></script>
+  <!-- =====================================================================
+       MODAL: CRISP CUSTOM CONFIRM / PROMPT DIALOG (Zero alert()/confirm()!)
+       ===================================================================== -->
+  <div id="confirmModal" class="modal-backdrop hidden" role="alertdialog" aria-modal="true">
+    <div class="surface-card modal-box compact-modal">
+      <h3 id="confirmTitle">Confirm Action</h3>
+      <p id="confirmMessage" class="muted"></p>
+      <div id="confirmInputWrap" class="form-group hidden" style="text-align:left;">
+        <input id="confirmInput" type="text" placeholder="Enter name...">
+      </div>
+      <div class="row">
+        <button type="button" id="confirmCancelBtn" class="btn btn-ghost">Cancel</button>
+        <button type="button" id="confirmOkBtn" class="btn btn-coral">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="script.js?v=8"></script>
 </body>
 </html>

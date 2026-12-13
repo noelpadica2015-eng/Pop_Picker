@@ -19,10 +19,11 @@ Switch games anytime between rounds without losing joined students or picked sta
 2. **🎈 Pop Picker (Upgraded Classic Balloon Pop):** Preserves floating sky balloons, Manual/Auto Pop, and resize stability, upgraded with a **24-balloon wave cap** (`Showing 24 of XX remaining`), automatic queue refilling, and a 100% uniformly fair **🎲 Pop Random** picker across ALL remaining students (with spotlight fly-up animation for off-stage students).
 3. **🏁 Turbo Sprint Race:** 60fps high-DPI `<canvas>` race with `3-2-1-GO!` countdown, randomized turbo boosts, and photo-finish tension—automatically switching to an **Open Pack Track** for large classes with floating name tags strictly on the **Top 5 Front-Runners** and a live **Top 3 Leaderboard** overlay.
 
-### 3. Unlimited, Zero-Repetition Question Bank
-- Ships with **50 built-in starter questions** across 4 decks (*Classroom Icebreakers*, *General Knowledge & Trivia*, *Critical Thinking & Quick Debate*, *Tech & Problem Solving*).
-- Tracks `usedQuestionIds` per session so questions never repeat until the deck is exhausted or shuffled.
-- Supports **3 Mystery Cards** (unchosen 2 cards return to the unused pool; pickable by either Teacher or the selected Student on their phone), **Instant Random Question**, **Name Only**, teacher-only **Reveal Answer**, optional Answer Timer (`Off`, `15s`, `30s`, `60s`), **Bulk Paste Import**, and JSON Export/Import.
+### 3. Custom-First, Zero-Repetition Question Engine
+- **Starts Clean (0 Auto-Loaded Questions):** Every new class begins with 0 filler questions so teachers write or paste their own in seconds (Quick Add via `Enter` + collapsible teacher answer/hint, or Bulk Paste with live line count).
+- **Name Picker Only Mode:** Skip questions completely (or start with 0 questions) to use Dart Wheel, Balloon Pop, or Sprint Race purely to call on students aloud.
+- **Reusable Saved Sets & Opt-In Sample Packs:** Save custom decks in `localStorage` for 1-click reuse next class, or optionally preview and import from 4 curated Starter Packs (*Icebreakers*, *General Trivia*, *Critical Thinking*, *Tech*) via **+ Browse Sample Packs**.
+- Tracks `usedQuestionIds` per session (`Remaining: X / Y`) with **3 Mystery Cards** (unchosen cards return to the pool), **Instant Question**, teacher-only **Reveal Answer**, optional Answer Timer (`Off`, `15s`, `30s`, `60s`), and JSON Export/Import.
 
 ### 4. Built for 50–120+ Concurrent Students (Supabase Free Tier)
 - **Zero Realtime Presence** (avoids the 20 msg/sec Presence ceiling).

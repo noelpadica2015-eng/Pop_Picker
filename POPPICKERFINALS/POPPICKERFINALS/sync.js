@@ -1,25 +1,22 @@
 // Pop Picker — High-Scale Dual-Transport Realtime Sync Engine
-// Hardened for 50–120+ concurrent students on Supabase Free Tier:
-//   * ZERO Realtime Presence (avoids 20 msg/sec Presence cap)
-//   * Strict Asymmetric Subscriptions:
-//       - Host ONLY subscribes to postgres_changes on class_students (filtered by class_id)
-//         and buffers incoming joins into a 250ms batched flush (zero per-join DB re-queries!)
-//       - Students ONLY subscribe to a single room Broadcast channel (`room:CODE`) for coarse events
-//   * Host outbound broadcast throttle (~1–2 broadcasts/sec with critical-event coalescing)
-//   * Student join/reconnect retry with randomized jitter (300ms–1500ms)
-//   * Automatic Zero-Config Local Multi-Tab Fallback (BroadcastChannel + localStorage)
+// Preserves all 50–120+ concurrent student Supabase Free-tier optimizations:
+//   * ZERO Realtime Presence
+//   * Strict Asymmetric Subscriptions (Host-only postgres_changes + 250ms join batching; Student-only room Broadcast)
+//   * Outbound Host Broadcast throttle (~1–2 msg/sec)
+//   * Randomized Student join/reconnect retry jitter (300ms–1500ms)
+//   * Smart PUBLIC_APP_URL + localhost/Vercel-preview detection + class-name peek for QR joins
 
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, isSupabaseConfigured } from "./config.js";
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, PUBLIC_APP_URL, isSupabaseConfigured } from "./config.js";
 
 const LOCAL_ROOMS_KEY = "pp_local_rooms_v2";
 const HOST_SESSION_KEY = "pp_host_session_v2";
 const STUDENT_SESSION_KEY = "pp_student_session_v2";
 const CLIENT_ID_KEY = "pp_client_id_v2";
+const PUBLIC_URL_OVERRIDE_KEY = "pp_public_url_override_v3";
 const BC_NAME = "pop_picker_hub_v2";
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // Excludes 0/O and 1/I
 
-// Critical coarse events that must never be dropped when throttled
 const CRITICAL_BROADCAST_TYPES = new Set([
   "winner_picked",
   "question_revealed",
@@ -47,6 +44,11 @@ export function cleanClassCode(raw) {
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, "")
     .slice(0, 6);
+}
+
+export function formatCodeSpaced(code) {
+  const c = cleanClassCode(code);
+  return c.length === 6 ? `${c.slice(0, 3)} ${c.slice(3)}` : c;
 }
 
 export function generateLocalCode() {
@@ -80,12 +82,69 @@ export function getOrCreateClientId() {
   }
 }
 
+export function getPublicUrlOverride() {
+  try {
+    return (localStorage.getItem(PUBLIC_URL_OVERRIDE_KEY) || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+export function setPublicUrlOverride(rawUrl) {
+  const cleaned = String(rawUrl || "").trim().replace(/\/+$/, "");
+  try {
+    if (!cleaned) {
+      localStorage.removeItem(PUBLIC_URL_OVERRIDE_KEY);
+    } else {
+      localStorage.setItem(PUBLIC_URL_OVERRIDE_KEY, cleaned);
+    }
+  } catch {}
+  return cleaned;
+}
+
+export function getEffectiveBaseUrl() {
+  const override = getPublicUrlOverride();
+  if (override) return override;
+  const configured = String(PUBLIC_APP_URL || "").trim();
+  if (configured) return configured;
+  return window.location.origin + window.location.pathname;
+}
+
+export function isPreviewOrLocalUrl(urlString = getEffectiveBaseUrl()) {
+  try {
+    const u = new URL(urlString);
+    const host = u.hostname.toLowerCase();
+    if (host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0" || u.protocol === "file:") {
+      return { flagged: true, reason: "local" };
+    }
+    // Vercel preview deployment URLs typically contain `-git-` or 2+ hyphen hash segments before `.vercel.app`
+    if (host.endsWith(".vercel.app")) {
+      const sub = host.slice(0, -".vercel.app".length);
+      if (sub.includes("-git-") || /-[a-z0-9]{7,}-[a-z0-9-]+$/i.test(sub)) {
+        return { flagged: true, reason: "vercel-preview" };
+      }
+    }
+    return { flagged: false, reason: "" };
+  } catch {
+    return { flagged: false, reason: "" };
+  }
+}
+
 export function buildJoinUrl(code) {
-  const url = new URL(window.location.href);
-  url.search = "";
-  url.hash = "";
-  url.searchParams.set("code", cleanClassCode(code));
-  return url.toString();
+  const base = getEffectiveBaseUrl();
+  try {
+    const url = new URL(base);
+    url.search = "";
+    url.hash = "";
+    url.searchParams.set("code", cleanClassCode(code));
+    return url.toString();
+  } catch {
+    const url = new URL(window.location.href);
+    url.search = "";
+    url.hash = "";
+    url.searchParams.set("code", cleanClassCode(code));
+    return url.toString();
+  }
 }
 
 function jitterDelay(minMs = 300, maxMs = 1500) {
@@ -193,6 +252,42 @@ class SyncEngine {
     try { sessionStorage.removeItem(STUDENT_SESSION_KEY); } catch {}
   }
 
+  // ---- Lightweight Class Peek for Smart QR Landing Badge ----
+  async peekClassByCode(code) {
+    const clean = cleanClassCode(code);
+    if (clean.length !== 6) return null;
+
+    if (this.mode === "supabase" && this.supabase) {
+      try {
+        const { data, error } = await this.supabase
+          .from("classes")
+          .select("id, code, status, is_locked, active_game, current_state")
+          .eq("code", clean)
+          .maybeSingle();
+        if (!error && data) {
+          return {
+            code: data.code,
+            status: data.status,
+            is_locked: data.is_locked,
+            className: data.current_state?.className || "Live Class",
+          };
+        }
+      } catch {}
+    }
+
+    const rooms = readLocalRooms();
+    const room = rooms[clean];
+    if (room?.classData) {
+      return {
+        code: room.classData.code,
+        status: room.classData.status,
+        is_locked: room.classData.is_locked,
+        className: room.classData.current_state?.className || "Live Class",
+      };
+    }
+    return null;
+  }
+
   // ---- Host: Create Class ----
   async createClass({ activeGame = "dart-wheel", initialState = {} } = {}) {
     const hostToken = generateToken(32);
@@ -211,6 +306,7 @@ class SyncEngine {
           code: classData.code,
           hostToken,
           transport: "supabase",
+          view: "lobby",
         });
         return { classData, hostToken, mode: "supabase" };
       } catch (err) {
@@ -240,9 +336,17 @@ class SyncEngine {
       code,
       hostToken,
       transport: "local",
+      view: "lobby",
     });
 
     return { classData, hostToken, mode: "local" };
+  }
+
+  updateHostSessionView(view) {
+    const saved = this.loadHostSession();
+    if (saved) {
+      this.saveHostSession({ ...saved, view });
+    }
   }
 
   // ---- Host: Restore Session on Refresh ----
@@ -263,7 +367,13 @@ class SyncEngine {
           return null;
         }
         const students = await this.fetchStudents(cls.id, "supabase");
-        return { classData: cls, hostToken: saved.hostToken, students, mode: "supabase" };
+        return {
+          classData: cls,
+          hostToken: saved.hostToken,
+          students,
+          mode: "supabase",
+          view: saved.view || "lobby",
+        };
       } catch (err) {
         if (shouldFallbackToLocal(err)) this._switchToLocal("schema_missing");
         this.clearHostSession();
@@ -283,6 +393,7 @@ class SyncEngine {
       hostToken: saved.hostToken,
       students: room.students || [],
       mode: "local",
+      view: saved.view || "lobby",
     };
   }
 
@@ -297,14 +408,14 @@ class SyncEngine {
       throw new Error("Please enter a valid 6-character class code.");
     }
     if (!baseName) {
-      throw new Error("Please enter your display name.");
+      throw new Error("Please enter your name to join.");
     }
 
     const tryLocalJoin = () => {
       const rooms = readLocalRooms();
       const room = rooms[cleanCode];
       if (!room) {
-        throw new Error("Class code not found. Double-check with your teacher.");
+        throw new Error("Class code not found. Double-check the code on screen.");
       }
       if (room.classData.status !== "active") {
         throw new Error("This class has already ended.");
@@ -314,7 +425,6 @@ class SyncEngine {
         throw new Error("This room is currently locked by the teacher.");
       }
 
-      // Safely disambiguate duplicate names from different students
       let finalName = baseName;
       let suffix = 2;
       while (
@@ -347,7 +457,6 @@ class SyncEngine {
         room.students.push(student);
       }
       writeLocalRooms(rooms);
-      // Host-only delta event (never triggers fan-out to other student tabs!)
       this._postLocal(cleanCode, "host_student_upsert", { student });
 
       this.saveStudentSession({
@@ -410,14 +519,12 @@ class SyncEngine {
     return tryLocalJoin();
   }
 
-  // ---- Student: Restore Session on Refresh (with gentle reconnect jitter if needed) ----
+  // ---- Student: Restore Session on Refresh ----
   async restoreStudentSession() {
     const saved = this.loadStudentSession();
     if (!saved?.code || !saved?.clientId) return null;
     try {
-      if (saved.transport === "local") {
-        this.mode = "local";
-      }
+      if (saved.transport === "local") this.mode = "local";
       return await this.joinClass({
         code: saved.code,
         displayName: saved.displayName,
@@ -589,16 +696,12 @@ class SyncEngine {
     }
   }
 
-  // ---- Local Broadcast Helper ----
   _postLocal(code, event, payload) {
     if (this.bc) {
-      try {
-        this.bc.postMessage({ code, event, payload, ts: Date.now() });
-      } catch {}
+      try { this.bc.postMessage({ code, event, payload, ts: Date.now() }); } catch {}
     }
   }
 
-  // ---- Outbound Broadcast Rate-Guard (~1–2 broadcasts/sec for Host) ----
   _createThrottledSender(rawSend, minIntervalMs = 550) {
     let lastSentAt = 0;
     let pendingTimer = null;
@@ -617,7 +720,6 @@ class SyncEngine {
       send: (type, data = {}) => {
         const now = performance.now();
         const elapsed = now - lastSentAt;
-        // Critical state transitions go immediately if >120ms since last send, else queued swiftly
         const threshold = CRITICAL_BROADCAST_TYPES.has(type) ? 120 : minIntervalMs;
         if (elapsed >= threshold && !pendingTimer) {
           lastSentAt = now;
@@ -626,8 +728,7 @@ class SyncEngine {
         }
         queued = { type, data };
         if (!pendingTimer) {
-          const wait = Math.max(40, threshold - elapsed);
-          pendingTimer = setTimeout(flush, wait);
+          pendingTimer = setTimeout(flush, Math.max(40, threshold - elapsed));
         }
       },
       clear: () => {
@@ -638,14 +739,10 @@ class SyncEngine {
     };
   }
 
-  // ---- Strict Asymmetric Room Subscription ----
-  // Host: postgres_changes on class_students (filtered by class_id) + 250ms join batch buffer + room broadcast.
-  // Student: ONLY single room broadcast channel (`room:CODE`) — ZERO postgres_changes, ZERO Presence!
   subscribeRoom(code, classId, { role = "student", ...handlers } = {}) {
     const cleanCode = cleanClassCode(code);
     const isHost = role === "host";
 
-    // Host 250ms batched delta buffer to eliminate join-storm render thrashing
     let deltaQueue = [];
     let flushTimer = null;
     const enqueueHostDelta = (delta) => {
@@ -655,9 +752,7 @@ class SyncEngine {
           flushTimer = null;
           const batch = deltaQueue;
           deltaQueue = [];
-          if (batch.length > 0) {
-            handlers.onStudentDeltas?.(batch);
-          }
+          if (batch.length > 0) handlers.onStudentDeltas?.(batch);
         }, 250);
       }
     };
@@ -684,15 +779,12 @@ class SyncEngine {
           config: { broadcast: { self: false } },
         });
 
-        // STRICT ASYMMETRY: Host ONLY subscribes to postgres_changes on class_students!
         if (isHost) {
           channel.on(
             "postgres_changes",
             { event: "*", schema: "public", table: "class_students", filter: `class_id=eq.${classId}` },
             (payload) => {
-              if (payload.eventType === "INSERT" && payload.new) {
-                enqueueHostDelta({ op: "upsert", student: payload.new });
-              } else if (payload.eventType === "UPDATE" && payload.new) {
+              if ((payload.eventType === "INSERT" || payload.eventType === "UPDATE") && payload.new) {
                 enqueueHostDelta({ op: "upsert", student: payload.new });
               } else if (payload.eventType === "DELETE" && payload.old) {
                 enqueueHostDelta({ op: "delete", id: payload.old.id, client_id: payload.old.client_id });
@@ -701,11 +793,8 @@ class SyncEngine {
           );
         }
 
-        // Coarse room broadcast events (zero Presence, zero per-frame data)
         channel.on("broadcast", { event: "hub_event" }, ({ payload }) => {
-          if (payload?.type) {
-            handlers.onBroadcast?.(payload.type, payload.data || {});
-          }
+          if (payload?.type) handlers.onBroadcast?.(payload.type, payload.data || {});
         });
 
         channel.subscribe((status) => {
@@ -714,7 +803,6 @@ class SyncEngine {
             handlers.onConnectionStatus?.("live");
           } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
             handlers.onConnectionStatus?.("reconnecting");
-            // Randomized jitter reconnect (300ms–1500ms) so 60 phones never stampede together
             clearTimeout(reconnectTimer);
             const jitter = 300 + Math.floor(Math.random() * 1200);
             reconnectTimer = setTimeout(() => {
@@ -742,7 +830,6 @@ class SyncEngine {
       };
     }
 
-    // ---- Local Multi-Tab Subscription (Asymmetric BroadcastChannel) ----
     const rawLocalSend = (type, data) => this._postLocal(cleanCode, type, data);
     const throttledLocal = this._createThrottledSender(rawLocalSend, isHost ? 450 : 200);
 
@@ -759,11 +846,8 @@ class SyncEngine {
           enqueueHostDelta({ op: "delete", client_id: msg.payload?.client_id });
           return;
         }
-      } else {
-        // Students ignore host-only DB delta events!
-        if (msg.event === "host_student_upsert" || msg.event === "host_student_delete") {
-          return;
-        }
+      } else if (msg.event === "host_student_upsert" || msg.event === "host_student_delete") {
+        return;
       }
 
       handlers.onBroadcast?.(msg.event, msg.payload || {});
