@@ -1,911 +1,1602 @@
-/* Pop Picker – game logic
-   Google sign-in uses Supabase Auth (no custom database tables needed);
-   classes, questions, and history are saved locally per user in localStorage. */
+// Pop Picker — High-Scale Classroom Game Hub Orchestrator
+// Hardened for 50–120+ concurrent students on Supabase Free Tier:
+//   * Asymmetric Realtime (Host-only postgres_changes + 250ms join batching; Student-only room Broadcast)
+//   * Compact searchable student wall at 25+ players
+//   * Built-in "+ Simulate 60 Students" & "Clear Test Bots" QA tools
 
-import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
-
-const SUPABASE_URL = "https://nijsdlcuufnlxhmjrmsq.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_994EiMgUvh_z8a-4Nzoxlg_NLhcV7e7";
-const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
-});
-
-const COLORS = ["#4db3f0", "#ffd23f", "#ff6b5e", "#5fd8a8", "#b891f2", "#ff9f5a"];
-const KEY_USER = "pp_user";
-const KEY_CLASSES = "pp_classes_";
+import { audioEngine } from "./audio.js";
+import { QuestionBank } from "./questions.js";
+import {
+  syncEngine,
+  AVATARS,
+  randomAvatar,
+  cleanClassCode,
+  buildJoinUrl,
+} from "./sync.js";
+import { DartWheelGame } from "./games/dartWheel.js";
+import { BalloonPopGame } from "./games/balloonPop.js";
+import { SprintRaceGame } from "./games/sprintRace.js";
 
 const $ = (id) => document.getElementById(id);
-const screens = ["login", "classes", "setup", "game", "history", "questions", "pick"];
 
-let user = null;          // email string or "guest"
-let classes = [];         // [{id, name, students: []}]
-let current = null;       // class being played or edited
-let remaining = [];       // names still in the sky
-let editingId = null;
-let soundOn = true;
-let selectedName = null;  // set only when the LAST balloon is popped
-let mode = "manual";      // "manual" or "auto"
-let phase = "ready";      // ready | playing | paused | done
-let autoTimer = null;
-let roundTotal = 0;       // balloons in the current round (= active participants at round start)
-const session = { completed: [] };   // names that already finished a turn in this session
-const sessionMem = {};
-let challenge = false;    // "Pick a Number, Answer a Question" switched on for the round
-let chosenNum = null, qTimer = null, qSeconds = 30, qReturn = "classes";
-const DEFAULT_QUESTIONS = [ // sample questions: the instructor can replace them
-  { q: "What is the importance of teamwork?", a: "" },
-  { q: "Explain what technology means in your own words.", a: "" },
-  { q: "What is one lesson you learned from today's discussion?", a: "" },
+const CHIP_COLORS = [
+  "#dff3ff", "#fff2c2", "#ffe3df", "#dcf7ec", "#efe5ff", "#ffe9d6",
 ];
-let questions = DEFAULT_QUESTIONS.map((x) => ({ ...x }));
-const balloonMeta = new Map(); // stable color/order/drift per balloon across resizes
-let picks = [];           // selection history
-const vol = (() => {
-  try { return Object.assign({ music: 0.7, sfx: 0.8 }, JSON.parse(localStorage.getItem("pp_vol"))); }
-  catch (e) { return { music: 0.7, sfx: 0.8 }; }
-})();
+const CONFETTI_COLORS = ["#4db3f0", "#ffd23f", "#ff6b5e", "#5fd8a8", "#b891f2", "#ff9f5a"];
+const GAME_LABELS = {
+  "dart-wheel": "🎯 Dart Wheel",
+  "balloon-pop": "🎈 Pop Picker",
+  "sprint-race": "🏁 Turbo Sprint Race",
+};
 
-/* ---------- storage ---------- */
-function load() {
-  try { classes = JSON.parse(localStorage.getItem(KEY_CLASSES + user)) || []; }
-  catch (e) { classes = []; }
-}
-function save() {
-  try { localStorage.setItem(KEY_CLASSES + user, JSON.stringify(classes)); } catch (e) {}
-}
+const HOST_PREFS_KEY = "pp_host_prefs_v2";
+const COMPACT_WALL_THRESHOLD = 25;
 
-/* ---------- navigation ---------- */
-function show(name) {
-  screens.forEach((s) => $("screen-" + s).classList.toggle("active", s === name));
+// 60 unique, realistic classroom names for QA Stress-Test Mode
+const BOT_NAMES = [
+  "Alex B.", "Brianna C.", "Carlos D.", "Diana E.", "Ethan F.", "Fiona G.",
+  "Gabe H.", "Hannah I.", "Ivan J.", "Jasmine K.", "Kevin L.", "Luna M.",
+  "Marcus N.", "Nadia O.", "Omar P.", "Priya Q.", "Quinn R.", "Riley S.",
+  "Sofia T.", "Tariq U.", "Uma V.", "Victor W.", "Wendy X.", "Xavier Y.",
+  "Yara Z.", "Zane A.", "Amara B.", "Ben C.", "Chloe D.", "Devon E.",
+  "Elena F.", "Felix G.", "Grace H.", "Hector I.", "Iris J.", "Jude K.",
+  "Kira L.", "Mateo M.", "Nina N.", "Owen O.", "Paige P.", "Rafael Q.",
+  "Sienna R.", "Toby S.", "Valerie T.", "Wyatt U.", "Ximena V.", "Yusuf W.",
+  "Zoe X.", "Aiden Y.", "Bella Z.", "Caleb A.", "Daisy B.", "Eli C.",
+  "Freya D.", "Gavin E.", "Hazel F.", "Isaac G.", "Jada H.", "Kieran I.",
+];
+
+const questionBank = new QuestionBank();
+
+const state = {
+  role: "landing", // 'landing' | 'host' | 'student'
+  transportMode: "local",
+  classData: null,
+  hostToken: null,
+  students: [], // Real students + optional QA bots (is_bot: true)
+  rosterFilter: "",
+  me: null,
+  roomSub: null,
+
+  activeGameId: "dart-wheel",
+  activeGameInstance: null,
+  removeAfterPick: true,
+  revealMode: "cards",
+  timerSeconds: 30,
+
+  currentWinner: null,
+  pendingCards: [],
+  chosenCardIndex: null,
+  activeQuestion: null,
+  hostTimerId: null,
+  studentTimerId: null,
+  lastTurnWinnerKey: null,
+
+  selectedAvatar: randomAvatar(),
+};
+
+// ---- Helpers ----
+function showScreen(name) {
+  ["landing", "join", "student", "host"].forEach((s) => {
+    $("screen-" + s).classList.toggle("active", s === name);
+  });
   window.scrollTo(0, 0);
 }
 
-/* ---------- sound (Web Audio, no files needed) ---------- */
-let ctx;
-function audio() {
-  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-  if (ctx.state === "suspended") ctx.resume().catch(() => {});
-  return ctx;
-}
-let sfxBus;
-function bus() {
-  const a = audio();
-  if (!sfxBus) { sfxBus = a.createGain(); sfxBus.connect(a.destination); }
-  sfxBus.gain.value = vol.sfx;
-  return sfxBus;
-}
-function tone(freq, start, dur, type = "sine", vol = 0.15, slideTo) {
-  if (!soundOn) return;
-  const a = audio(), t = a.currentTime + start;
-  const o = a.createOscillator(), g = a.createGain();
-  o.type = type;
-  o.frequency.setValueAtTime(freq, t);
-  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
-  g.gain.setValueAtTime(vol, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  o.connect(g).connect(bus());
-  o.start(t); o.stop(t + dur);
-}
-function noise(dur, vol = 0.3) {
-  if (!soundOn) return;
-  const a = audio();
-  const buf = a.createBuffer(1, a.sampleRate * dur, a.sampleRate);
-  const d = buf.getChannelData(0);
-  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
-  const s = a.createBufferSource(), g = a.createGain();
-  s.buffer = buf; g.gain.value = vol;
-  s.connect(g).connect(bus()); s.start();
-}
-const sfx = {
-  click: () => tone(700, 0, 0.05, "triangle", 0.1, 500),
-  win: () => {
-    [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, i * 0.12, 0.35, "triangle", 0.18));
-    tone(1568, 0.7, 0.9, "sine", 0.15); tone(1047, 0.7, 0.9, "sine", 0.12);
-  },
-  inflate: () => tone(200, 0, 0.6, "sawtooth", 0.06, 700),
-  pop: () => { noise(0.12, 0.4); tone(300, 0, 0.08, "square", 0.1, 80); },
-  chime: () => { tone(784, 0.1, 0.4); tone(1047, 0.25, 0.5); tone(1319, 0.4, 0.6); },
-};
-
-/* ---------- background music (original loop, built live with Web Audio) ----------
-   Upbeat A-minor groove: kick, hi-hat, bass and a bouncing arpeggio.
-   The tempo speeds up as balloons run out, and a tense beep joins in on the last one. */
-const ROOTS  = [110, 110, 87.31, 98];                       // A, A, F, G
-const CHORDS = [[440, 523.25, 659.25], [440, 523.25, 659.25],
-                [349.23, 440, 523.25], [392, 493.88, 587.33]];
-const music = { timer: null, gain: null, step: 0, nextTime: 0, hatBuf: null };
-
-function musicBpm() {
-  const total = roundTotal;
-  const progress = 1 - remaining.length / Math.max(total, 1);   // 0 at start, ~1 at the end
-  return 118 + progress * 52;                                   // 118 -> ~170 BPM
+let toastTimer = null;
+function showToast(msg) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add("hidden"), 2600);
 }
 
-function mtone(freq, t, dur, type, vol) {
-  const a = audio(), o = a.createOscillator(), g = a.createGain();
-  o.type = type; o.frequency.value = freq;
-  g.gain.setValueAtTime(vol, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  o.connect(g).connect(music.gain);
-  o.start(t); o.stop(t + dur + 0.02);
-}
-function mkick(t) {
-  const a = audio(), o = a.createOscillator(), g = a.createGain();
-  o.frequency.setValueAtTime(150, t);
-  o.frequency.exponentialRampToValueAtTime(45, t + 0.14);
-  g.gain.setValueAtTime(0.5, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-  o.connect(g).connect(music.gain);
-  o.start(t); o.stop(t + 0.18);
-}
-function mhat(t) {
-  const a = audio();
-  if (!music.hatBuf) {
-    music.hatBuf = a.createBuffer(1, Math.floor(a.sampleRate * 0.04), a.sampleRate);
-    const d = music.hatBuf.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
-  }
-  const s = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
-  s.buffer = music.hatBuf; f.type = "highpass"; f.frequency.value = 7000; g.gain.value = 0.12;
-  s.connect(f).connect(g).connect(music.gain);
-  s.start(t);
-}
-
-function playStep(s, t) {
-  const bar = Math.floor(s / 16), i = s % 16;
-  const root = ROOTS[bar], chord = CHORDS[bar];
-  if (i % 4 === 0) mkick(t);
-  if (i % 2 === 1) mhat(t);
-  if (i % 2 === 0) mtone(root * (i % 8 === 6 ? 2 : 1), t, 0.14, "sawtooth", 0.07);
-  mtone(chord[[0, 1, 2, 1][i % 4]] * (i >= 8 ? 2 : 1), t, 0.09, "square", 0.035);
-  if (remaining.length <= 1 && i % 4 === 2) mtone(1568, t, 0.08, "triangle", 0.07);  // last-balloon tension
-}
-
-function musicTick() {
-  const a = audio();
-  while (music.nextTime < a.currentTime + 0.12) {
-    playStep(music.step, music.nextTime);
-    music.nextTime += 60 / musicBpm() / 4;      // one 16th note
-    music.step = (music.step + 1) % 64;
-  }
-}
-
-function musicStart() {
-  if (!soundOn || music.timer) return;
-  const a = audio();
-  if (a.state === "suspended") a.resume();
-  music.gain = a.createGain();
-  music.gain.gain.value = 0.6 * vol.music;
-  music.gain.connect(a.destination);
-  music.step = 0;
-  music.nextTime = a.currentTime + 0.1;
-  music.timer = setInterval(musicTick, 25);
-}
-
-function musicStop() {
-  if (!music.timer) return;
-  clearInterval(music.timer);
-  music.timer = null;
-  const g = music.gain;
-  g.gain.setTargetAtTime(0, audio().currentTime, 0.1);   // quick fade out
-  setTimeout(() => g.disconnect(), 700);
-}
-
-$("soundToggle").onclick = () => {
-  soundOn = !soundOn;
-  $("soundToggle").textContent = soundOn ? "🔊" : "🔇";
-  $("soundToggle").setAttribute("aria-pressed", soundOn);
-  $("muteBtn").textContent = soundOn ? "Mute all sounds" : "Unmute all sounds";
-  if (!soundOn) musicStop();
-  else if (phase === "playing") musicStart();
-};
-
-/* ---------- 1. login (Google OAuth + Guest) ---------- */
-function signIn(name) {
-  user = name;
-  try { localStorage.setItem(KEY_USER, user); } catch (e) {}
-  $("googleSignInBtn").disabled = false;
-  $("loginError").textContent = "";
-  load();
-  loadPicks();
-  loadQuestions();
-  renderClasses();
-  show("classes");
-}
-
-$("googleSignInBtn").onclick = async () => {
-  $("loginError").textContent = "";
-  $("googleSignInBtn").disabled = true;
-  const { error } = await supabase.auth.signInWithOAuth({
-    provider: "google",
-    options: { redirectTo: window.location.origin + window.location.pathname },
-  });
-  if (error) {
-    $("loginError").textContent = error.message || "Could not start Google sign-in.";
-    $("googleSignInBtn").disabled = false;
-  }
-};
-
-$("guestBtn").onclick = () => signIn("guest");
-
-$("signOutBtn").onclick = async () => {
-  try { localStorage.removeItem(KEY_USER); } catch (e) {}
-  user = null;
-  $("googleSignInBtn").disabled = false;
-  try { await supabase.auth.signOut(); } catch (e) {}
-  show("login");
-};
-
-/* ---------- 2. class list ---------- */
-function renderClasses() {
-  const list = $("classList");
-  list.innerHTML = "";
-  $("noClasses").classList.toggle("hidden", classes.length > 0);
-  classes.forEach((c) => {
-    const li = document.createElement("li");
-    li.className = "class-item";
-
-    const open = document.createElement("button");
-    open.className = "class-open";
-    open.innerHTML = "";
-    open.append(c.name);
-    const small = document.createElement("small");
-    small.textContent = c.students.length + " students";
-    open.append(small);
-    open.onclick = () => startGame(c);
-
-    const del = document.createElement("button");
-    del.className = "class-del";
-    del.textContent = "🗑";
-    del.setAttribute("aria-label", "Delete " + c.name);
-    del.onclick = () => {
-      if (confirm("Delete " + c.name + "?")) {
-        classes = classes.filter((x) => x.id !== c.id);
-        save(); renderClasses();
-      }
-    };
-
-    li.append(open, del);
-    list.append(li);
-  });
-}
-
-$("newClassBtn").onclick = () => openSetup(null);
-
-/* ---------- 3. setup ---------- */
-let draft = [];   // participant names being edited
-const isDup = (v, skip) => draft.some((x, i) => i !== skip && x.toLowerCase() === v.toLowerCase());
-const setupMsg = (m) => { $("setupError").textContent = m; };
-
-function openSetup(cls) {
-  editingId = cls ? cls.id : null;
-  draft = cls ? [...cls.students] : [];
-  $("setupTitle").textContent = cls ? "Edit class" : "New class";
-  $("className").value = cls ? cls.name : "";
-  $("nameInput").value = "";
-  setupMsg("");
-  renderDraft();
-  show("setup");
-}
-
-function renderDraft() {
-  const ul = $("nameList");
-  ul.innerHTML = "";
-  $("count").textContent = draft.length + (draft.length === 1 ? " participant" : " participants");
-  draft.forEach((n, i) => {
-    const li = document.createElement("li");
-    li.className = "name-item";
-    const inp = document.createElement("input");
-    inp.type = "text"; inp.value = n; inp.maxLength = 40;
-    inp.setAttribute("aria-label", "Participant " + (i + 1));
-    inp.onchange = () => {                      // edit a name
-      const v = inp.value.trim();
-      if (!v) { setupMsg("A name can't be empty."); inp.value = draft[i]; return; }
-      if (isDup(v, i)) { setupMsg(v + " is already on the list."); inp.value = draft[i]; return; }
-      draft[i] = v; inp.value = v; setupMsg("");
-    };
-    inp.onkeydown = (e) => { if (e.key === "Enter") inp.blur(); };
-    const del = document.createElement("button");
-    del.className = "name-del"; del.textContent = "✕";
-    del.setAttribute("aria-label", "Remove " + n);
-    del.onclick = () => { draft.splice(i, 1); setupMsg(""); renderDraft(); };
-    li.append(inp, del);
-    ul.append(li);
-  });
-}
-
-function addNames() {
-  const parts = $("nameInput").value.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
-  if (!parts.length) { setupMsg("Type a name first."); return; }
-  let msg = "";
-  parts.forEach((p) => {
-    if (isDup(p, -1)) msg = "Skipped duplicate: " + p + ".";
-    else if (draft.length >= 40) msg = "The limit is 40 participants.";
-    else draft.push(p);
-  });
-  setupMsg(msg);
-  $("nameInput").value = "";
-  renderDraft();
-  $("nameInput").focus();
-}
-$("addNameBtn").onclick = addNames;
-$("nameInput").onkeydown = (e) => { if (e.key === "Enter") addNames(); };
-
-$("setupBack").onclick = () => show(current && editingId ? "game" : "classes");
-
-$("inflateBtn").onclick = () => {
-  const name = $("className").value.trim() || "My class";
-  if (draft.length < 2) { setupMsg("Add at least two participants."); return; }
-  let cls = classes.find((c) => c.id === editingId);
-  if (cls) { cls.name = name; cls.students = [...draft]; }
-  else { cls = { id: Date.now(), name, students: [...draft] }; classes.push(cls); }
-  save();
-  startGame(cls, true);
-};
-
-/* ---------- 4. balloon game ---------- */
-function initBalloonMeta(names) {
-  balloonMeta.clear();
-  const order = shuffle([...Array(names.length).keys()]);
-  names.forEach((studentName, i) => {
-    balloonMeta.set(studentName, {
-      order: order[i],
-      color: COLORS[Math.floor(Math.random() * COLORS.length)],
-      dur: 4 + Math.random() * 3,
-      delay: -Math.random() * 4,
-      dx: Math.random() * 16 - 8,
-      dy: -10 - Math.random() * 14,
-      jitterX: Math.random() - 0.5,
-      jitterY: Math.random() - 0.5,
-    });
-  });
-}
-
-function startGame(cls, withSound) {
-  current = cls;
-  editingId = cls.id;
-  clearTimeout(autoTimer);
-  musicStop();
-  loadSession();
-  remaining = activeNames();      // completed participants get no balloon
-  roundTotal = remaining.length;
-  selectedName = null;
-  initBalloonMeta(remaining);
-  $("gameClass").textContent = cls.name;
-  show("game");
-  syncMode();
-  setPhase("ready");          // balloons float; the round begins with Start Game
-  renderBalloons();
-  if (withSound && remaining.length > 0) sfx.inflate();
-}
-
-function renderBalloons() {
-  const sky = $("sky");
-  sky.innerHTML = "";
-  updateStats();
-
-  if (remaining.length === 0) { updateHint(); return; }
-  updateHint();
-
-  const ordered = [...remaining].sort((a, b) => {
-    const oa = balloonMeta.get(a)?.order ?? 0;
-    const ob = balloonMeta.get(b)?.order ?? 0;
-    return oa - ob;
-  });
-
-  ordered.forEach((studentName, i) => {
-    let meta = balloonMeta.get(studentName);
-    if (!meta) {
-      meta = {
-        order: i,
-        color: COLORS[Math.floor(Math.random() * COLORS.length)],
-        dur: 4 + Math.random() * 3,
-        delay: -Math.random() * 4,
-        dx: Math.random() * 16 - 8,
-        dy: -10 - Math.random() * 14,
-        jitterX: Math.random() - 0.5,
-        jitterY: Math.random() - 0.5,
-      };
-      balloonMeta.set(studentName, meta);
-    }
-    const b = document.createElement("button");
-    b.className = "balloon";
-    b.setAttribute("aria-label", "Balloon " + (i + 1));
-    b.dataset.name = studentName;
-    b.style.setProperty("--c", meta.color);
-    b.style.setProperty("--dur", meta.dur + "s");
-    b.style.setProperty("--delay", meta.delay + "s");
-    b.style.setProperty("--dx", meta.dx + "px");
-    b.style.setProperty("--dy", meta.dy + "px");
-    b.innerHTML = '<span class="body"></span><span class="knot"></span><span class="string"></span>';
-    if (remaining.length === 1) b.classList.add("final");
-    b.onclick = () => { if (mode === "manual") pop(b); };
-    sky.append(b);
-  });
-
-  layoutBalloons();
-}
-
-// Recalculates grid bounds without re-shuffling or changing balloon colors
-function layoutBalloons() {
-  const sky = $("sky");
-  const balloons = [...sky.querySelectorAll(".balloon:not(.popping)")];
-  const n = balloons.length;
-  if (n === 0) return;
-
-  const w = sky.clientWidth || 500;
-  const h = sky.clientHeight || 360;
-  const cols = Math.max(1, Math.min(n, Math.round(Math.sqrt(n * (w / Math.max(h, 1))))));
-  const rows = Math.ceil(n / cols);
-  const cellW = w / cols, cellH = h / rows;
-  const size = Math.max(36, Math.min(120, cellW * 0.8, cellH * 0.72));
-
-  balloons.forEach((b, i) => {
-    const col = i % cols, row = Math.floor(i / cols);
-    const meta = balloonMeta.get(b.dataset.name) || { jitterX: 0, jitterY: 0 };
-    const x = col * cellW + (cellW - size) / 2 + meta.jitterX * cellW * 0.12;
-    const y = row * cellH + (cellH - size * 1.2) / 2 + 8 + meta.jitterY * cellH * 0.1;
-    b.style.setProperty("--size", size + "px");
-    b.style.left = Math.max(4, Math.min(w - size - 4, x)) + "px";
-    b.style.top = Math.max(4, Math.min(h - size * 1.2 - 4, y)) + "px";
-  });
-}
-
-function updateHint() {
-  const h = $("hint");
-  if (phase === "ready" && !activeNames().length) { h.textContent = "No active participants left. Click Reset / Re-inflate All to play again."; return; }
-  if (phase === "ready") h.textContent = "Choose a mode, then press Start Game.";
-  else if (phase === "paused") h.textContent = "Paused. Press Resume Game to continue.";
-  else if (phase === "done") h.textContent = "Selected Person: " + selectedName;
-  else if (remaining.length === 1) h.textContent = "Last balloon! Whoever it holds is selected.";
-  else h.textContent = mode === "auto"
-    ? "Automatic mode: the balloons are popping on their own..."
-    : "Pop every balloon. The last one left decides!";
-}
-
-function updateStats() {
-  const total = roundTotal, left = remaining.length;
-  $("remaining").textContent = left + " left";
-  $("statTotal").textContent = total;
-  $("statPopped").textContent = total - left;
-  $("statLeft").textContent = left;
-  $("barFill").style.width = (total ? (left / total) * 100 : 0) + "%";
-}
-
-function shuffle(arr) {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
-
-function pop(balloon) {
-  if (phase !== "playing" || balloon.classList.contains("popping")) return;   // only while a round is running
-  const sky = $("sky");
-  const picked = balloon.dataset.name;
-  const color = getComputedStyle(balloon).getPropertyValue("--c");
-  const r = balloon.getBoundingClientRect(), s = sky.getBoundingClientRect();
-  const cx = r.left - s.left + r.width / 2, cy = r.top - s.top + r.height * 0.4;
-
-  balloon.classList.add("popping");
-  sfx.pop();
-
-  const N = remaining.length === 1 ? 44 : 18;   // bigger burst for the final balloon
-  for (let i = 0; i < N; i++) {
-    const p = document.createElement("span");
-    p.className = "particle";
-    const ang = (Math.PI * 2 * i) / N + Math.random() * 0.4, dist = 50 + Math.random() * 70;
-    p.style.background = N > 18 ? COLORS[i % COLORS.length] : color;
-    p.style.left = cx + "px"; p.style.top = cy + "px";
-    p.style.setProperty("--px", Math.cos(ang) * dist + "px");
-    p.style.setProperty("--py", Math.sin(ang) * dist + "px");
-    sky.append(p);
-    setTimeout(() => p.remove(), 750);
-  }
-
-  // take this balloon out of the round (no selection yet)
-  const idx = remaining.indexOf(picked);
-  if (idx > -1) remaining.splice(idx, 1);
-  updateStats();
-  setTimeout(() => balloon.remove(), 200);
-
-  if (remaining.length === 0) {
-    selectedName = picked;           // the very last balloon popped decides
-    clearTimeout(autoTimer);
-    setPhase("done");                // no more popping until Play Again / Restart
-    recordPick(picked);
-    setTimeout(() => showReveal(picked), 700);
+function showDemoBannerIfNeeded(mode, reason = "") {
+  const banner = $("demoBanner");
+  if (mode === "local") {
+    const text =
+      reason === "schema_missing"
+        ? `<strong>Local Demo Mode</strong> — Open a 2nd tab to test Student Join right now! Run <code>supabase_schema.sql</code> in Supabase SQL Editor to enable multi-device phones.`
+        : `<strong>Local Demo Mode</strong> — Open a 2nd tab to test Student Join, or add Supabase keys in <code>config.js</code> for phones.`;
+    $("demoBannerText").innerHTML = text;
+    banner.classList.remove("hidden");
   } else {
-    if (remaining.length === 1) {    // special animation for the final balloon
-      const last = sky.querySelector(".balloon:not(.popping)");
-      if (last) last.classList.add("final");
+    banner.classList.add("hidden");
+  }
+}
+
+function updateSyncBadges(mode, status = "") {
+  const isLive = mode === "supabase";
+  const hostBadge = $("hostSyncBadge");
+  if (hostBadge) {
+    if (status === "reconnecting") {
+      hostBadge.textContent = "● Reconnecting...";
+      hostBadge.className = "conn-pill local";
+    } else {
+      hostBadge.textContent = isLive ? "● Live Cloud" : "● Local Demo";
+      hostBadge.className = "conn-pill " + (isLive ? "live" : "local");
     }
-    updateHint();
+  }
+  const stuBadge = $("stuConnPill");
+  if (stuBadge) {
+    if (status === "reconnecting") {
+      stuBadge.textContent = "● Reconnecting...";
+      stuBadge.className = "conn-pill local";
+    } else {
+      stuBadge.textContent = isLive ? "● Connected" : "● Local Tab";
+      stuBadge.className = "conn-pill " + (isLive ? "live" : "local");
+    }
   }
 }
 
-/* ---------- game flow: phases, modes, controls ---------- */
-function setPhase(p) {
-  phase = p;
-  const activeCount = activeNames().length;
-  $("startBtn").disabled = p !== "ready" || activeCount === 0;
-  $("pauseBtn").disabled = p !== "playing" && p !== "paused";
-  $("pauseBtn").textContent = p === "paused" ? "Resume Game" : "Pause Game";
-  $("resetBtn").disabled = activeCount === 0;
-  $("reinflateAllBtn").disabled = session.completed.length === 0;
-  document.querySelectorAll(".mode-btn").forEach((b) => { b.disabled = p !== "ready"; });
-  $("challengeBtn").disabled = p !== "ready";
-  $("sky").classList.toggle("locked", p !== "playing" || mode === "auto");
-  updateHint();
-  renderPeople();
-  refreshAllDone();
-}
-
-function syncMode() {
-  $("challengeBtn").setAttribute("aria-pressed", challenge);
-  document.querySelectorAll(".mode-btn").forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === mode));
-  $("sky").classList.toggle("locked", phase !== "playing" || mode === "auto");
-  updateHint();
-}
-document.querySelectorAll(".mode-btn").forEach((b) => {
-  b.onclick = () => { if (phase === "ready") { mode = b.dataset.mode; syncMode(); } };
-});
-
-function startRound() {
-  if (phase !== "ready") return;
-  if (!remaining.length) {
-    $("hint").textContent = "No active participants left. Click Reset / Re-inflate All to play again.";
-    return;            // nobody left to pick
+function launchConfetti(containerEl, count = 72) {
+  if (!containerEl) return;
+  containerEl.innerHTML = "";
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < count; i++) {
+    const piece = document.createElement("i");
+    piece.style.left = Math.random() * 100 + "%";
+    piece.style.background = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
+    piece.style.setProperty("--dx", (Math.random() * 160 - 80) + "px");
+    piece.style.setProperty("--spin", (Math.random() * 720 - 360) + "deg");
+    piece.style.animationDuration = (2.1 + Math.random() * 1.9) + "s";
+    piece.style.animationDelay = (Math.random() * 0.6) + "s";
+    frag.append(piece);
   }
-  if (challenge && !questionsReady()) {     // the challenge needs all three questions
-    $("hint").textContent = "The challenge needs all three questions. Open Question Management to add them.";
+  containerEl.append(frag);
+}
+
+function renderQrCode(targetEl, url, cellSize = 4) {
+  if (!targetEl) return;
+  targetEl.innerHTML = "";
+  if (typeof window.qrcode === "function") {
+    try {
+      const qr = window.qrcode(0, "M");
+      qr.addData(url);
+      qr.make();
+      targetEl.innerHTML = qr.createSvgTag({ cellSize, margin: 2, scalable: true });
+      return;
+    } catch {}
+  }
+  targetEl.innerHTML = `<span style="font-size:0.75rem;font-weight:700;text-align:center;">QR Ready<br>${state.classData?.code || ""}</span>`;
+}
+
+async function copyText(text, successMsg) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(successMsg);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.append(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+    showToast(successMsg);
+  }
+}
+
+function saveHostPrefs() {
+  try {
+    localStorage.setItem(
+      HOST_PREFS_KEY,
+      JSON.stringify({
+        removeAfterPick: state.removeAfterPick,
+        revealMode: state.revealMode,
+        timerSeconds: state.timerSeconds,
+        activeGameId: state.activeGameId,
+      })
+    );
+  } catch {}
+}
+
+function loadHostPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem(HOST_PREFS_KEY));
+    if (p && typeof p === "object") {
+      if (typeof p.removeAfterPick === "boolean") state.removeAfterPick = p.removeAfterPick;
+      if (["cards", "instant", "none"].includes(p.revealMode)) state.revealMode = p.revealMode;
+      if ([0, 15, 30, 60].includes(Number(p.timerSeconds))) state.timerSeconds = Number(p.timerSeconds);
+      if (["dart-wheel", "balloon-pop", "sprint-race"].includes(p.activeGameId)) {
+        state.activeGameId = p.activeGameId;
+      }
+    }
+  } catch {}
+}
+
+function saveHostUsedQuestions() {
+  if (!state.classData?.code) return;
+  try {
+    sessionStorage.setItem("pp_used_q_" + state.classData.code, JSON.stringify(questionBank.getUsedIds()));
+  } catch {}
+}
+
+function loadHostUsedQuestions(code) {
+  try {
+    const ids = JSON.parse(sessionStorage.getItem("pp_used_q_" + code));
+    questionBank.setUsedIds(Array.isArray(ids) ? ids : []);
+  } catch {
+    questionBank.setUsedIds([]);
+  }
+}
+
+function escapeHtml(s) {
+  return String(s || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function escapeAttr(s) {
+  return escapeHtml(s).replace(/'/g, "&#39;");
+}
+
+// =========================================================================
+// HOST FLOW (Asymmetric Realtime + 250ms Join-Storm Batching)
+// =========================================================================
+async function enterHostMode({ classData, hostToken, students = [], mode }) {
+  state.role = "host";
+  state.classData = classData;
+  state.hostToken = hostToken;
+  state.students = [...students];
+  state.rosterFilter = "";
+  state.transportMode = mode;
+  state.activeGameId = classData.active_game || state.activeGameId || "dart-wheel";
+
+  audioEngine.setRole("host");
+  loadHostUsedQuestions(classData.code);
+  showDemoBannerIfNeeded(mode, syncEngine.fallbackReason);
+  updateSyncBadges(mode);
+
+  const code = classData.code;
+  const joinUrl = buildJoinUrl(code);
+  $("hostCodeTop").textContent = code;
+  $("hostCodeSide").textContent = code;
+  $("qrLargeCode").textContent = code;
+  $("qrLargeUrl").textContent = joinUrl;
+  $("rosterSearchInput").value = "";
+  renderQrCode($("qrThumbBox"), joinUrl, 3);
+  renderQrCode($("qrLargeBox"), joinUrl, 6);
+
+  $("removeAfterPickToggle").checked = state.removeAfterPick;
+  $("revealModeSelect").value = state.revealMode;
+  $("timerSelect").value = String(state.timerSeconds);
+  updateLockButtonUI();
+  updateDeckCounters();
+  renderStudentWall();
+
+  // Strict Asymmetric Host Subscription:
+  // Only Host listens to class_students postgres_changes, buffered into 250ms batches!
+  state.roomSub?.unsubscribe();
+  state.roomSub = syncEngine.subscribeRoom(code, classData.id, {
+    role: "host",
+    onStudentDeltas: (batch) => applyHostStudentDeltas(batch),
+    onBroadcast: (type, data) => {
+      if (type === "card_picked" || type === "student_pick_card") {
+        handleHostCardPick(Number(data.cardIndex), data.client_id);
+      }
+    },
+    onConnectionStatus: (st) => updateSyncBadges(state.transportMode, st),
+  });
+
+  showScreen("host");
+  mountGame(state.activeGameId, false);
+}
+
+// Batched 250ms delta application — zero per-join DOM/canvas thrashing!
+function applyHostStudentDeltas(batch) {
+  let newlyAdded = [];
+  let changed = false;
+
+  for (const delta of batch) {
+    if (delta.op === "replace_real" && Array.isArray(delta.students)) {
+      const bots = state.students.filter((s) => s.is_bot);
+      const prevRealIds = new Set(state.students.filter((s) => !s.is_bot).map((s) => s.client_id));
+      for (const s of delta.students) {
+        if (!prevRealIds.has(s.client_id)) newlyAdded.push(s);
+      }
+      state.students = [...delta.students, ...bots];
+      changed = true;
+    } else if (delta.op === "upsert" && delta.student) {
+      const s = delta.student;
+      const idx = state.students.findIndex((x) => x.id === s.id || x.client_id === s.client_id);
+      if (idx === -1) {
+        state.students.push(s);
+        newlyAdded.push(s);
+      } else {
+        state.students[idx] = { ...state.students[idx], ...s };
+      }
+      changed = true;
+    } else if (delta.op === "delete") {
+      const before = state.students.length;
+      state.students = state.students.filter(
+        (x) => (delta.id ? x.id !== delta.id : true) && (delta.client_id ? x.client_id !== delta.client_id : true)
+      );
+      if (state.students.length !== before) changed = true;
+    }
+  }
+
+  if (!changed) return;
+
+  if (newlyAdded.length > 0) {
+    audioEngine.lobbyJoin();
+    if (newlyAdded.length === 1) {
+      showToast(`${newlyAdded[0].avatar || "🎉"} ${newlyAdded[0].display_name} joined!`);
+    } else {
+      showToast(`🎉 +${newlyAdded.length} students joined!`);
+    }
+  }
+
+  renderStudentWall();
+  syncRosterToActiveGame();
+}
+
+function getUnpickedStudents() {
+  return state.students.filter((s) => !s.is_picked);
+}
+
+function renderStudentWall() {
+  const wall = $("studentWall");
+  const total = state.students.length;
+  const activeCount = getUnpickedStudents().length;
+  const pickedCount = total - activeCount;
+
+  $("joinedCounter").textContent = `Joined: ${total} | Active: ${activeCount} | Picked: ${pickedCount}`;
+  $("resetPoolBtn").disabled = pickedCount === 0;
+
+  // Auto-switch to compact high-density scrollable grid at 25+ students!
+  wall.classList.toggle("compact", total >= COMPACT_WALL_THRESHOLD);
+
+  if (total === 0) {
+    wall.innerHTML = `<p class="wall-empty">Waiting for students to join...<br>Share code <strong>${state.classData?.code || ""}</strong> or add names below!</p>`;
     return;
   }
-  setPhase("playing");
-  musicStart();
-  if (mode === "auto") scheduleAuto(900);
+
+  const query = state.rosterFilter.trim().toLowerCase();
+  const visible = query
+    ? state.students.filter((s) => s.display_name.toLowerCase().includes(query))
+    : state.students;
+
+  if (visible.length === 0) {
+    wall.innerHTML = `<p class="wall-empty">No students matching "${escapeHtml(state.rosterFilter)}".</p>`;
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  visible.forEach((student, idx) => {
+    const chip = document.createElement("div");
+    chip.className = "stu-chip" + (student.is_picked ? " picked" : "") + (student.is_bot ? " is-bot" : "");
+    chip.style.setProperty("--chip-bg", CHIP_COLORS[idx % CHIP_COLORS.length]);
+
+    const av = document.createElement("span");
+    av.textContent = student.avatar || "🦊";
+
+    const nm = document.createElement("span");
+    nm.className = "stu-chip-name";
+    nm.textContent = student.display_name;
+    nm.title = student.display_name;
+
+    const kick = document.createElement("button");
+    kick.type = "button";
+    kick.className = "stu-kick";
+    kick.textContent = "✕";
+    kick.title = `Remove ${student.display_name}`;
+    kick.setAttribute("aria-label", `Remove ${student.display_name}`);
+    kick.addEventListener("click", () => handleKickStudent(student));
+
+    chip.append(av, nm, kick);
+    frag.append(chip);
+  });
+
+  wall.innerHTML = "";
+  wall.append(frag);
 }
 
-function togglePause() {
-  if (phase === "playing") { clearTimeout(autoTimer); musicStop(); setPhase("paused"); }
-  else if (phase === "paused") { setPhase("playing"); musicStart(); if (mode === "auto") scheduleAuto(600); }
-}
-
-// Automatic mode: pop a random balloon every so often; slow down for the last one
-function scheduleAuto(delay) {
-  clearTimeout(autoTimer);
-  autoTimer = setTimeout(() => {
-    if (phase !== "playing") return;
-    const live = [...$("sky").querySelectorAll(".balloon:not(.popping)")];
-    if (!live.length) return;
-    pop(live[Math.floor(Math.random() * live.length)]);
-    if (phase === "playing") scheduleAuto(remaining.length === 1 ? 1800 : 650);
-  }, delay);
-}
-
-$("startBtn").onclick = startRound;
-$("pauseBtn").onclick = togglePause;
-$("resetBtn").onclick = resetAll;
-
-// Restart Round: bring every active balloon back and wait for Start Game
-function resetAll() {
-  clearTimeout(autoTimer);
-  musicStop();
-  remaining = activeNames();
-  roundTotal = remaining.length;
-  selectedName = null;
-  initBalloonMeta(remaining);
-  setPhase("ready");
-  renderBalloons();
-  if (remaining.length > 0) sfx.inflate();
-}
-
-// stop timers and music (used when leaving the game screen or editing names)
-function halt() {
-  clearTimeout(autoTimer);
-  musicStop();
-  if (phase === "playing") setPhase("paused");
-}
-function leaveGame() { halt(); closeReveal(); renderClasses(); show("classes"); }
-
-/* ---------- winner announcement ---------- */
-function showReveal(name) {
-  $("winner").textContent = name;
-  $("reveal").classList.remove("hidden");
-  musicStop();
-  sfx.win();
-  confetti();
-  $("pickNumBtn").classList.toggle("hidden", !challenge);     // challenge on: go pick a number
-  $("newRoundBtn").classList.toggle("hidden", challenge);
-  (challenge ? $("pickNumBtn") : $("newRoundBtn")).focus();
-}
-function closeReveal() { $("reveal").classList.add("hidden"); $("confetti").innerHTML = ""; }
-
-function confetti() {
-  const box = $("confetti");
-  box.innerHTML = "";
-  for (let i = 0; i < 90; i++) {
-    const c = document.createElement("i");
-    c.style.left = Math.random() * 100 + "%";
-    c.style.background = COLORS[i % COLORS.length];
-    c.style.setProperty("--dx", (Math.random() * 160 - 80) + "px");
-    c.style.setProperty("--spin", (Math.random() * 720 - 360) + "deg");
-    c.style.animationDuration = (2.2 + Math.random() * 2.2) + "s";
-    c.style.animationDelay = (Math.random() * 0.8) + "s";
-    box.append(c);
+async function handleKickStudent(student) {
+  if (!state.classData || !state.hostToken) return;
+  try {
+    if (!student.is_bot) {
+      await syncEngine.hostKickStudent({
+        classId: state.classData.id,
+        code: state.classData.code,
+        hostToken: state.hostToken,
+        studentId: student.id,
+      });
+      state.roomSub?.broadcast("player_kicked", {
+        client_id: student.client_id,
+        student_id: student.id,
+      });
+    }
+    state.students = state.students.filter((s) => s.id !== student.id);
+    renderStudentWall();
+    syncRosterToActiveGame();
+    showToast(`Removed ${student.display_name}`);
+  } catch (err) {
+    showToast(err.message || "Could not remove student.");
   }
 }
 
-$("newRoundBtn").onclick = () => {
-  closeReveal();
-  markCompleted(selectedName);
-  resetAll();
-  if (remaining.length > 0) startRound();
-};   // Play Again
-$("closeBtn").onclick = () => { markCompleted(selectedName); leaveGame(); };  // Back to Home
-
-/* ---------- history ---------- */
-function loadPicks() {
-  try { picks = JSON.parse(localStorage.getItem("pp_history_" + user)) || []; } catch (e) { picks = []; }
-}
-function savePicks() {
-  try { localStorage.setItem("pp_history_" + user, JSON.stringify(picks)); } catch (e) {}
-}
-function recordPick(name) {
-  picks.unshift({ name, time: Date.now(), count: roundTotal, mode });
-  picks = picks.slice(0, 200);
-  savePicks();
-}
-function renderHistory() {
-  const ul = $("historyList");
-  ul.innerHTML = "";
-  $("noHistory").classList.toggle("hidden", picks.length > 0);
-  picks.forEach((h) => {
-    const li = document.createElement("li");
-    li.className = "hist-item";
-    const n = document.createElement("strong"); n.textContent = h.name;
-    const m = document.createElement("small");
-    m.textContent = new Date(h.time).toLocaleString() + ", " + h.count + " participants, " +
-      (h.mode === "auto" ? "Automatic" : "Manual") + " mode";
-    li.append(n, m);
-    ul.append(li);
-  });
-}
-$("historyBtn").onclick = () => { renderHistory(); show("history"); };
-$("historyBack").onclick = () => show("classes");
-$("clearHistoryBtn").onclick = () => {
-  if (picks.length && confirm("Clear all history?")) { picks = []; savePicks(); renderHistory(); }
-};
-
-/* ---------- active / completed participants (per session) ----------
-   cls.students is the saved original list and is never changed here.
-   A participant becomes "completed" only after finishing their turn
-   (Next Round / Play Again), and then gets no balloon until a new session. */
-const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
-const sessionKey = () => "pp_session_" + user + "_" + (current ? current.id : "");
-
-function activeNames() {
-  return current ? current.students.filter((n) => !session.completed.some((c) => same(c, n))) : [];
-}
-function loadSession() {
-  const k = sessionKey();
-  let list = sessionMem[k];
-  if (!list) { try { list = JSON.parse(sessionStorage.getItem(k)); } catch (e) {} }
-  session.completed = (Array.isArray(list) ? list : []).filter((n) => current.students.some((s) => same(s, n)));
-  sessionMem[k] = session.completed;
-}
-function saveSession() {
-  sessionMem[sessionKey()] = session.completed;
-  try { sessionStorage.setItem(sessionKey(), JSON.stringify(session.completed)); } catch (e) {}
-}
-function markCompleted(name) {
-  if (!name || session.completed.some((n) => same(n, name))) return;
-  session.completed.push(name);
-  saveSession();
-  renderPeople();
-  refreshAllDone();
+function updateLockButtonUI() {
+  const locked = Boolean(state.classData?.is_locked);
+  const btn = $("lockRoomBtn");
+  btn.textContent = locked ? "🔒 Locked" : "🔓 Open";
+  btn.setAttribute("aria-pressed", String(locked));
+  btn.classList.toggle("danger-soft", locked);
+  btn.classList.toggle("ghost", !locked);
 }
 
-function fillList(ul, names, isSel) {
-  ul.innerHTML = "";
-  names.forEach((n) => {
-    const li = document.createElement("li");
-    li.textContent = n + (isSel(n) ? " (selected)" : "");
-    if (isSel(n)) li.className = "sel";
-    ul.append(li);
-  });
-}
-function renderPeople() {
-  const act = activeNames(), done = session.completed;
-  $("peopleSummary").textContent = "Participants: " + act.length + " active, " + done.length + " completed";
-  $("activeTitle").textContent = "Active (" + act.length + ")";
-  $("doneTitle").textContent = "Completed (" + done.length + ")";
-  fillList($("activeList"), act, (n) => phase === "done" && same(n, selectedName));
-  fillList($("doneList"), done, () => false);
-  $("noneDone").classList.toggle("hidden", done.length > 0);
-}
-function refreshAllDone() { $("allDone").classList.toggle("hidden", activeNames().length > 0); }
-
-function newSession() {
-  if (session.completed.length && !confirm("Reset and re-inflate all balloons? Everyone returns to the active list.")) return;
-  session.completed = [];
-  saveSession();
-  resetAll();
-}
-$("newSessionBtn").onclick = newSession;
-$("allDoneReset").onclick = newSession;
-$("reinflateAllBtn").onclick = newSession;
-
-/* ---------- Question Management ---------- */
-function loadQuestions() {
-  questions = DEFAULT_QUESTIONS.map((x) => ({ ...x }));
-  qSeconds = 30;
+async function toggleRoomLock() {
+  if (!state.classData || !state.hostToken) return;
+  const nextLocked = !state.classData.is_locked;
   try {
-    const d = JSON.parse(localStorage.getItem("pp_questions_" + user));
-    if (d && Array.isArray(d.items) && d.items.length === 3) { questions = d.items; qSeconds = Number.isFinite(d.seconds) ? d.seconds : 30; }
-  } catch (e) {}
+    const updated = await syncEngine.hostUpdateClass({
+      classId: state.classData.id,
+      code: state.classData.code,
+      hostToken: state.hostToken,
+      is_locked: nextLocked,
+    });
+    state.classData = { ...state.classData, ...updated, is_locked: nextLocked };
+    updateLockButtonUI();
+    showToast(nextLocked ? "🔒 Room locked — no new joins allowed" : "🔓 Room unlocked");
+  } catch (err) {
+    showToast(err.message || "Could not toggle lock.");
+  }
 }
-function saveQuestions() {
-  try { localStorage.setItem("pp_questions_" + user, JSON.stringify({ items: questions, seconds: qSeconds })); } catch (e) {}
-}
-const questionsReady = () => questions.every((x) => x.q.trim());
-const qFields = () => [1, 2, 3].map((n) => ({ q: $("q" + n).value.trim(), a: $("a" + n).value.trim() }));
-function qMsg(m, ok) { $("qMsg").textContent = m; $("qMsg").classList.toggle("ok", !!ok); }
 
-function fillQuestionForm() {
-  questions.forEach((x, i) => { $("q" + (i + 1)).value = x.q; $("a" + (i + 1)).value = x.a; });
-  $("qSeconds").value = qSeconds;
-  qMsg("");
-  $("qPreview").classList.add("hidden");
+async function handleResetPickedPool() {
+  if (!state.classData || !state.hostToken) return;
+  try {
+    await syncEngine.hostResetPool({
+      classId: state.classData.id,
+      code: state.classData.code,
+      hostToken: state.hostToken,
+    });
+    state.students.forEach((s) => { s.is_picked = false; });
+    renderStudentWall();
+    syncRosterToActiveGame();
+    state.roomSub?.broadcast("pool_reset", {
+      activeGame: state.activeGameId,
+      statusText: "🔄 Picked pool reset! Everyone is back in the game!",
+    });
+    showToast("🔄 Everyone is back in the pool!");
+  } catch (err) {
+    showToast(err.message || "Could not reset pool.");
+  }
 }
-function qDirty() {
-  const f = qFields();
-  return f.some((x, i) => x.q !== questions[i].q.trim() || x.a !== questions[i].a.trim()) || Number($("qSeconds").value) !== qSeconds;
-}
-function openQuestions(from) { qReturn = from; fillQuestionForm(); show("questions"); }
 
-function renderQPreview() {
-  const box = $("qPreview");
-  box.innerHTML = "";
-  box.classList.remove("hidden");
-  qFields().forEach((x, i) => {
-    const d = document.createElement("div");
-    d.className = "q-prev-item" + (x.q ? "" : " empty");
-    const h = document.createElement("strong"); h.textContent = "Number " + (i + 1);
-    const t = document.createElement("span"); t.textContent = x.q || "(empty: add a question)";
-    d.append(h, t);
-    if (x.a) { const a = document.createElement("small"); a.textContent = "Answer: " + x.a; d.append(a); }
-    box.append(d);
+// ---- Built-In Crowd Stress-Test QA Helpers ----
+function simulate60Students() {
+  if (!state.classData) return;
+  const existingBotCount = state.students.filter((s) => s.is_bot).length;
+  const batchId = Date.now().toString(36);
+  const bots = BOT_NAMES.map((baseName, i) => {
+    const suffix = existingBotCount > 0 ? ` ${Math.floor(existingBotCount / 60) + 2}` : "";
+    return {
+      id: `bot_row_${batchId}_${i}`,
+      class_id: state.classData.id,
+      client_id: `bot_${batchId}_${i}`,
+      display_name: `${baseName}${suffix}`,
+      avatar: randomAvatar(i),
+      is_picked: false,
+      is_bot: true,
+      joined_at: new Date().toISOString(),
+    };
   });
+
+  state.students.push(...bots);
+  audioEngine.lobbyJoin();
+  renderStudentWall();
+  syncRosterToActiveGame();
+  showToast(`🧪 Added 60 simulated students (${state.students.length} total)`);
 }
 
-$("qSaveBtn").onclick = () => {
-  const f = qFields();
-  const empty = f.findIndex((x) => !x.q);
-  if (empty > -1) { qMsg("Number " + (empty + 1) + " needs a question before you can save.", false); return; }
-  questions = f;
-  qSeconds = Math.max(0, Math.min(300, Math.floor(Number($("qSeconds").value) || 0)));
-  $("qSeconds").value = qSeconds;
-  saveQuestions();
-  qMsg("Saved! All three questions are ready.", true);
-  renderQPreview();
-};
-$("qPreviewBtn").onclick = renderQPreview;
-$("qBack").onclick = () => {
-  if (qDirty() && !confirm("You have unsaved changes. Leave without saving?")) return;
-  show(qReturn);
-  if (qReturn === "game") updateHint();
-};
-$("questionsBtn").onclick = () => openQuestions("classes");
-$("manageQBtn").onclick = () => { halt(); openQuestions("game"); };
-
-$("challengeBtn").onclick = () => {
-  if (phase !== "ready") return;
-  challenge = !challenge;
-  syncMode();
-  if (challenge && !questionsReady()) $("hint").textContent = "Add all three questions in Question Management first.";
-};
-
-/* ---------- Pick a Number, Answer a Question ---------- */
-const numCards = () => document.querySelectorAll(".num-card");
-
-function openPick() {
-  closeReveal();
-  chosenNum = null;
-  clearInterval(qTimer);
-  $("pickWho").textContent = selectedName + ", pick a number!";
-  $("pickStage").classList.remove("hidden");
-  $("qStage").classList.add("hidden");
-  numCards().forEach((b) => { b.disabled = false; b.classList.remove("chosen", "dim"); });
-  show("pick");
+function clearTestBots() {
+  const before = state.students.length;
+  state.students = state.students.filter((s) => !s.is_bot);
+  const removed = before - state.students.length;
+  renderStudentWall();
+  syncRosterToActiveGame();
+  showToast(removed > 0 ? `🧹 Cleared ${removed} test bots (real students kept)` : "No test bots to clear.");
 }
 
-function chooseNumber(n, btn) {
-  if (chosenNum !== null) return;            // locked: no changing the choice
-  chosenNum = n;
-  numCards().forEach((b) => { b.disabled = true; b.classList.toggle("chosen", b === btn); b.classList.toggle("dim", b !== btn); });
-  sfx.chime();
-  setTimeout(showQuestion, 900);
+async function handleEndClass() {
+  if (!state.classData || !state.hostToken) return;
+  if (!confirm("End this live class session for all connected students?")) return;
+  try {
+    await syncEngine.hostUpdateClass({
+      classId: state.classData.id,
+      code: state.classData.code,
+      hostToken: state.hostToken,
+      status: "ended",
+    });
+    state.roomSub?.broadcast("class_ended", {});
+  } catch {}
+  teardownHost();
+  showScreen("landing");
+  showToast("Class ended.");
 }
 
-function showQuestion() {
-  const item = questions[chosenNum - 1];     // only the question for the chosen number
-  $("qNum").textContent = chosenNum;
-  $("qText").textContent = item.q;
-  $("answerText").textContent = item.a;
-  $("answerBox").classList.add("hidden");
-  $("showAnswerBtn").classList.toggle("hidden", !item.a);   // only when the instructor gave an answer
-  $("pickStage").classList.add("hidden");
-  $("qStage").classList.remove("hidden");
-  startAnswerTimer();
+function teardownHost() {
+  clearInterval(state.hostTimerId);
+  audioEngine.musicStop();
+  state.activeGameInstance?.destroy();
+  state.activeGameInstance = null;
+  state.roomSub?.unsubscribe();
+  state.roomSub = null;
+  syncEngine.clearHostSession();
+  state.classData = null;
+  state.hostToken = null;
+  state.students = [];
+  state.role = "landing";
+  audioEngine.setRole("landing");
+  $("revealModal").classList.add("hidden");
+  $("questionModal").classList.add("hidden");
+  $("qrModal").classList.add("hidden");
+  $("settingsModal").classList.add("hidden");
 }
 
-function startAnswerTimer() {
-  clearInterval(qTimer);
-  $("timerWrap").classList.toggle("hidden", qSeconds <= 0);
-  if (qSeconds <= 0) return;
-  let left = qSeconds;
+// ---- Game Mode Switcher (Preserves Live Roster & Picked State!) ----
+function mountGame(gameId, persist = true) {
+  state.activeGameId = gameId;
+  saveHostPrefs();
+
+  document.querySelectorAll(".game-tab").forEach((tab) => {
+    const active = tab.dataset.game === gameId;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", String(active));
+  });
+
+  state.activeGameInstance?.destroy();
+  const stage = $("gameStage");
+  stage.innerHTML = "";
+
+  let game;
+  if (gameId === "balloon-pop") {
+    game = new BalloonPopGame();
+  } else if (gameId === "sprint-race") {
+    game = new SprintRaceGame();
+  } else {
+    game = new DartWheelGame();
+  }
+
+  state.activeGameInstance = game;
+  game.mount(stage, {
+    onWinner: (winnerStudent) => handleWinnerSelected(winnerStudent),
+    onRequestResetPool: () => handleResetPickedPool(),
+    onStatus: (text, eventType = "round_started") => {
+      // Coarse broadcast ONLY (throttled ~1–2/sec; zero per-frame data!)
+      state.roomSub?.broadcast(eventType, {
+        statusText: text,
+        activeGame: state.activeGameId,
+      });
+    },
+    isModalOpen: () =>
+      !$("revealModal").classList.contains("hidden") ||
+      !$("questionModal").classList.contains("hidden") ||
+      !$("qrModal").classList.contains("hidden") ||
+      !$("settingsModal").classList.contains("hidden"),
+  });
+
+  syncRosterToActiveGame();
+
+  if (persist && state.classData && state.hostToken) {
+    const newState = {
+      phase: "ready",
+      activeGame: gameId,
+      statusText: `Switched to ${GAME_LABELS[gameId]}! Watch the main screen...`,
+    };
+    state.classData.active_game = gameId;
+    state.classData.current_state = newState;
+    syncEngine
+      .hostUpdateClass({
+        classId: state.classData.id,
+        code: state.classData.code,
+        hostToken: state.hostToken,
+        active_game: gameId,
+        current_state: newState,
+      })
+      .catch(() => {});
+    state.roomSub?.broadcast("game_switched", {
+      activeGame: gameId,
+      statusText: newState.statusText,
+    });
+  }
+}
+
+function syncRosterToActiveGame() {
+  state.activeGameInstance?.updateRoster(getUnpickedStudents(), state.students.length);
+}
+
+// =========================================================================
+// WINNER & QUESTION REVEAL (Coarse Broadcasts, Minimal Payloads)
+// =========================================================================
+async function handleWinnerSelected(student) {
+  if (!student) return;
+  state.currentWinner = student;
+  state.chosenCardIndex = null;
+  state.activeQuestion = null;
+  state.pendingCards = [];
+  clearInterval(state.hostTimerId);
+
+  audioEngine.musicStop();
+  audioEngine.winFanfare();
+
+  $("revealWinnerAvatar").textContent = student.avatar || "🦊";
+  $("revealWinnerName").textContent = student.display_name;
+  $("hostAnswerBox").classList.add("hidden");
+  $("toggleAnswerBtn").classList.add("hidden");
+  $("hostTimerWrap").classList.add("hidden");
+  $("revealCardsStage").classList.add("hidden");
+  $("revealQuestionStage").classList.add("hidden");
+  $("revealDeckEmptyStage").classList.add("hidden");
+
+  const winnerPayload = {
+    id: student.id,
+    client_id: student.client_id,
+    display_name: student.display_name,
+    avatar: student.avatar || "🦊",
+  };
+
+  if (state.revealMode === "none") {
+    await publishCoarseRoundEvent("winner_picked", {
+      phase: "name_only",
+      winner: winnerPayload,
+      activeGame: state.activeGameId,
+      statusText: `🎉 ${student.display_name} was picked!`,
+    });
+  } else if (state.revealMode === "cards") {
+    const fresh = questionBank.drawFresh(3);
+    if (fresh.length === 0) {
+      $("revealDeckEmptyStage").classList.remove("hidden");
+      await publishCoarseRoundEvent("winner_picked", {
+        phase: "name_only",
+        winner: winnerPayload,
+        activeGame: state.activeGameId,
+        statusText: `🎉 ${student.display_name} was picked!`,
+      });
+    } else {
+      state.pendingCards = fresh;
+      $("revealCardsStage").classList.remove("hidden");
+      $("revealCardsPrompt").textContent =
+        `Tap a card here—or let ${student.display_name} tap a mystery card on their phone!`;
+
+      document.querySelectorAll(".host-num-card").forEach((b, i) => {
+        b.classList.toggle("hidden", i >= fresh.length);
+        b.disabled = false;
+        b.classList.remove("chosen", "dim");
+      });
+
+      await publishCoarseRoundEvent("winner_picked", {
+        phase: "choosing_card",
+        winner: winnerPayload,
+        cardCount: fresh.length,
+        activeGame: state.activeGameId,
+        statusText: `🎉 ${student.display_name} was picked! Choosing a mystery card...`,
+      });
+    }
+  } else if (state.revealMode === "instant") {
+    const fresh = questionBank.drawFresh(1);
+    if (fresh.length === 0) {
+      $("revealDeckEmptyStage").classList.remove("hidden");
+      await publishCoarseRoundEvent("winner_picked", {
+        phase: "name_only",
+        winner: winnerPayload,
+        activeGame: state.activeGameId,
+        statusText: `🎉 ${student.display_name} was picked!`,
+      });
+    } else {
+      const q = fresh[0];
+      questionBank.markUsed(q.id);
+      saveHostUsedQuestions();
+      updateDeckCounters();
+      showRevealedQuestionOnHost(q, null);
+      const timerStartedAt = state.timerSeconds > 0 ? Date.now() : null;
+      await publishCoarseRoundEvent("question_revealed", {
+        phase: "question_revealed",
+        winner: winnerPayload,
+        chosenCardIndex: null,
+        question: { id: q.id, category: q.category, text: q.text },
+        timerSeconds: state.timerSeconds,
+        timerStartedAt,
+        activeGame: state.activeGameId,
+        statusText: `🎉 ${student.display_name} was picked!`,
+      });
+    }
+  }
+
+  $("revealModal").classList.remove("hidden");
+  launchConfetti($("hostConfetti"), 80);
+}
+
+async function handleHostCardPick(cardIndex, fromClientId = null) {
+  if (state.chosenCardIndex !== null) return;
+  if (!state.pendingCards.length) return;
+  if (fromClientId && state.currentWinner && fromClientId !== state.currentWinner.client_id) {
+    return;
+  }
+  const idx = Math.max(0, Math.min(state.pendingCards.length - 1, cardIndex));
+  const chosen = state.pendingCards[idx];
+  if (!chosen) return;
+
+  state.chosenCardIndex = idx;
+  questionBank.markUsed(chosen.id);
+  saveHostUsedQuestions();
+  updateDeckCounters();
+
+  audioEngine.cardChime();
+
+  document.querySelectorAll(".host-num-card").forEach((b, i) => {
+    b.disabled = true;
+    b.classList.toggle("chosen", i === idx);
+    b.classList.toggle("dim", i !== idx);
+  });
+
+  const winnerPayload = {
+    id: state.currentWinner.id,
+    client_id: state.currentWinner.client_id,
+    display_name: state.currentWinner.display_name,
+    avatar: state.currentWinner.avatar || "🦊",
+  };
+
+  setTimeout(async () => {
+    if (!state.currentWinner) return;
+    $("revealCardsStage").classList.add("hidden");
+    showRevealedQuestionOnHost(chosen, idx);
+    const timerStartedAt = state.timerSeconds > 0 ? Date.now() : null;
+    await publishCoarseRoundEvent("question_revealed", {
+      phase: "question_revealed",
+      winner: winnerPayload,
+      chosenCardIndex: idx,
+      question: { id: chosen.id, category: chosen.category, text: chosen.text },
+      timerSeconds: state.timerSeconds,
+      timerStartedAt,
+      activeGame: state.activeGameId,
+      statusText: `🎉 ${winnerPayload.display_name} picked Card #${idx + 1}!`,
+    });
+  }, 600);
+}
+
+function showRevealedQuestionOnHost(question, cardIndex) {
+  state.activeQuestion = question;
+  $("revealQuestionStage").classList.remove("hidden");
+
+  if (cardIndex !== null && cardIndex !== undefined) {
+    $("revealCardNumBadge").textContent = `Card #${cardIndex + 1}`;
+    $("revealCardNumBadge").classList.remove("hidden");
+  } else {
+    $("revealCardNumBadge").classList.add("hidden");
+  }
+
+  const stats = questionBank.getStats();
+  $("revealCategoryBadge").textContent = question.category || "General";
+  $("revealDeckLeftBadge").textContent = `Unused: ${stats.unused} / ${stats.total}`;
+  $("revealQText").textContent = question.text;
+
+  const hasAnswer = Boolean(question.answer && question.answer.trim());
+  $("hostAnswerText").textContent = question.answer || "";
+  $("hostAnswerBox").classList.add("hidden");
+  $("toggleAnswerBtn").classList.toggle("hidden", !hasAnswer);
+  $("toggleAnswerBtn").textContent = "👁 Reveal Answer";
+
+  startHostAnswerTimer(state.timerSeconds);
+}
+
+function startHostAnswerTimer(seconds) {
+  clearInterval(state.hostTimerId);
+  const wrap = $("hostTimerWrap");
+  if (!seconds || seconds <= 0) {
+    wrap.classList.add("hidden");
+    return;
+  }
+  wrap.classList.remove("hidden");
+  let left = seconds;
   const paint = () => {
-    $("timerFill").style.width = (left / qSeconds) * 100 + "%";
-    $("timerText").textContent = left > 0 ? left + "s" : "Time's up!";
+    $("hostTimerFill").style.width = `${Math.max(0, (left / seconds) * 100)}%`;
+    $("hostTimerText").textContent = left > 0 ? `${left}s` : "⏰ Time's up!";
   };
   paint();
-  qTimer = setInterval(() => { left--; paint(); if (left <= 0) clearInterval(qTimer); }, 1000);
+  state.hostTimerId = setInterval(() => {
+    left--;
+    paint();
+    if (left > 0 && left <= 5) {
+      audioEngine.timerTick(true);
+    } else if (left <= 0) {
+      clearInterval(state.hostTimerId);
+      audioEngine.timerEnd();
+    }
+  }, 1000);
 }
 
-numCards().forEach((b) => { b.onclick = () => chooseNumber(Number(b.dataset.n), b); });
-$("pickNumBtn").onclick = openPick;
-$("showAnswerBtn").onclick = () => { $("answerBox").classList.remove("hidden"); $("showAnswerBtn").classList.add("hidden"); };
-$("nextRoundBtn").onclick = () => { clearInterval(qTimer); markCompleted(selectedName); show("game"); resetAll(); };   // another game
-$("pickHomeBtn").onclick = () => { clearInterval(qTimer); markCompleted(selectedName); leaveGame(); };
-
-/* ---------- settings + button click sound ---------- */
-function applyVol() {
-  if (sfxBus) sfxBus.gain.value = vol.sfx;
-  if (music.gain) music.gain.gain.value = 0.6 * vol.music;
-  try { localStorage.setItem("pp_vol", JSON.stringify(vol)); } catch (e) {}
+async function publishCoarseRoundEvent(eventName, payload) {
+  if (!state.classData || !state.hostToken) return;
+  state.classData.current_state = payload;
+  state.roomSub?.broadcast(eventName, payload);
+  try {
+    await syncEngine.hostUpdateClass({
+      classId: state.classData.id,
+      code: state.classData.code,
+      hostToken: state.hostToken,
+      current_state: payload,
+    });
+  } catch {}
 }
-$("musicVol").value = vol.music * 100;
-$("sfxVol").value = vol.sfx * 100;
-$("musicVol").oninput = (e) => { vol.music = e.target.value / 100; applyVol(); };
-$("sfxVol").oninput = (e) => { vol.sfx = e.target.value / 100; applyVol(); };
-$("sfxVol").onchange = () => sfx.pop();
-$("settingsBtn").onclick = () => $("settings").classList.remove("hidden");
-$("settingsClose").onclick = () => $("settings").classList.add("hidden");
-$("muteBtn").onclick = () => $("soundToggle").click();
-document.addEventListener("click", (e) => {
-  if (e.target.closest("button") && !e.target.closest(".balloon")) sfx.click();
-});
 
-$("gameBack").onclick = leaveGame;
-$("editBtn").onclick = () => { halt(); openSetup(current); };
-window.addEventListener("resize", () => {
-  if ($("screen-game").classList.contains("active") && $("reveal").classList.contains("hidden")) layoutBalloons();
-});
+async function handleNextRound() {
+  clearInterval(state.hostTimerId);
+  $("revealModal").classList.add("hidden");
+  $("hostConfetti").innerHTML = "";
 
-/* ---------- start ---------- */
-(async function init() {
-  supabase.auth.onAuthStateChange((event, session) => {
-    if (event === "SIGNED_IN" && session?.user?.email) {
-      const email = session.user.email.toLowerCase();
-      if (user !== email) signIn(email);
-    } else if (event === "SIGNED_OUT" && user && user !== "guest") {
-      try { localStorage.removeItem(KEY_USER); } catch (e) {}
-      user = null;
-      show("login");
+  const winner = state.currentWinner;
+  state.currentWinner = null;
+  state.pendingCards = [];
+  state.chosenCardIndex = null;
+  state.activeQuestion = null;
+
+  let pickedClientId = null;
+  if (winner && state.removeAfterPick && state.classData && state.hostToken) {
+    pickedClientId = winner.client_id;
+    const localStu = state.students.find((s) => s.id === winner.id);
+    if (localStu) localStu.is_picked = true;
+    if (!winner.is_bot) {
+      try {
+        await syncEngine.hostSetStudentPicked({
+          classId: state.classData.id,
+          code: state.classData.code,
+          hostToken: state.hostToken,
+          studentId: winner.id,
+          isPicked: true,
+        });
+      } catch {}
+    }
+  }
+
+  renderStudentWall();
+  state.activeGameInstance?.reset();
+  syncRosterToActiveGame();
+
+  await publishCoarseRoundEvent("round_reset", {
+    phase: "ready",
+    winner: null,
+    question: null,
+    pickedClientId,
+    activeGame: state.activeGameId,
+    statusText: "Watch the main screen — next round coming up!",
+  });
+}
+
+// =========================================================================
+// QUESTION BANK MANAGER UI
+// =========================================================================
+function updateDeckCounters() {
+  const stats = questionBank.getStats();
+  $("headerDeckCount").textContent = `${stats.unused}/${stats.total}`;
+  $("qmUnusedBadge").textContent = `Unused Questions: ${stats.unused} / ${stats.total}`;
+}
+
+function populateDeckSelectors() {
+  const cats = questionBank.getCategories();
+  const activeSel = $("qmActiveDeck");
+  const filterSel = $("qmFilterCategory");
+  const dataList = $("qmCategorySuggestions");
+
+  const customCount = questionBank.getDeckQuestions("custom").length;
+  const allCount = questionBank.getAllQuestions().length;
+
+  activeSel.innerHTML = `
+    <option value="all">All Decks (${allCount} questions)</option>
+    <option value="custom">My Custom Questions Only (${customCount})</option>
+    ${cats.map((c) => `<option value="${escapeAttr(c)}">${escapeHtml(c)} (${questionBank.getDeckQuestions(c).length})</option>`).join("")}
+  `;
+  activeSel.value = questionBank.activeDeck;
+
+  const prevFilter = filterSel.value || "all";
+  filterSel.innerHTML = `
+    <option value="all">All Categories</option>
+    <option value="custom">My Custom Only</option>
+    ${cats.map((c) => `<option value="${escapeAttr(c)}">${escapeHtml(c)}</option>`).join("")}
+  `;
+  if ([...filterSel.options].some((o) => o.value === prevFilter)) {
+    filterSel.value = prevFilter;
+  }
+
+  dataList.innerHTML = cats.map((c) => `<option value="${escapeAttr(c)}"></option>`).join("");
+}
+
+function renderQuestionList() {
+  const search = ($("qmSearchInput").value || "").trim().toLowerCase();
+  const catFilter = $("qmFilterCategory").value || "all";
+  let list = questionBank.getDeckQuestions(catFilter);
+  if (search) {
+    list = list.filter(
+      (q) =>
+        q.text.toLowerCase().includes(search) ||
+        (q.category || "").toLowerCase().includes(search) ||
+        (q.answer || "").toLowerCase().includes(search)
+    );
+  }
+
+  const ul = $("qmList");
+  if (!list.length) {
+    ul.innerHTML = `<li class="qm-item"><span>No questions match this filter. Add or bulk-paste some!</span></li>`;
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  list.forEach((q) => {
+    const isUsed = questionBank.usedIds.has(q.id);
+    const li = document.createElement("li");
+    li.className = "qm-item" + (isUsed ? " used" : "");
+
+    const left = document.createElement("div");
+    left.innerHTML = `
+      <div class="qm-item-meta">
+        <span class="qm-tag">${escapeHtml(q.category)}</span>
+        <span class="qm-tag ${isUsed ? "used" : "fresh"}">${isUsed ? "Used" : "Fresh"}</span>
+        ${q.isCustom ? '<span class="qm-tag custom">Custom</span>' : ""}
+      </div>
+      <div class="qm-item-text">${escapeHtml(q.text)}</div>
+      ${q.answer ? `<div class="qm-item-ans">💡 Answer: ${escapeHtml(q.answer)}</div>` : ""}
+    `;
+
+    const actions = document.createElement("div");
+    actions.className = "qm-item-actions";
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "qm-mini-btn";
+    editBtn.textContent = "Edit";
+    editBtn.addEventListener("click", () => {
+      $("qmEditId").value = q.id;
+      $("qmText").value = q.text;
+      $("qmCategory").value = q.category;
+      $("qmAnswer").value = q.answer || "";
+      $("qmSaveSingleBtn").textContent = "Save Changes";
+      $("qmCancelEditBtn").classList.remove("hidden");
+      switchQmTab("add");
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "qm-mini-btn del";
+    delBtn.textContent = "✕";
+    delBtn.setAttribute("aria-label", "Delete question");
+    delBtn.addEventListener("click", () => {
+      questionBank.deleteQuestion(q.id);
+      refreshQuestionManagerUI();
+      showToast("Question deleted");
+    });
+
+    actions.append(editBtn, delBtn);
+    li.append(left, actions);
+    frag.append(li);
+  });
+
+  ul.innerHTML = "";
+  ul.append(frag);
+}
+
+function refreshQuestionManagerUI() {
+  populateDeckSelectors();
+  updateDeckCounters();
+  renderQuestionList();
+}
+
+function switchQmTab(tabName) {
+  document.querySelectorAll(".qm-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.qmTab === tabName);
+  });
+  $("qmTabBrowse").classList.toggle("hidden", tabName !== "browse");
+  $("qmTabAdd").classList.toggle("hidden", tabName !== "add");
+  $("qmTabBulk").classList.toggle("hidden", tabName !== "bulk");
+  $("qmTabIo").classList.toggle("hidden", tabName !== "io");
+}
+
+function resetSingleQuestionForm() {
+  $("qmEditId").value = "";
+  $("qmText").value = "";
+  $("qmCategory").value = "";
+  $("qmAnswer").value = "";
+  $("qmSaveSingleBtn").textContent = "Add Question";
+  $("qmCancelEditBtn").classList.add("hidden");
+}
+
+// =========================================================================
+// STUDENT FLOW (Zero-Account Join + Broadcast-Only Mobile View)
+// =========================================================================
+function initAvatarPicker() {
+  const grid = $("avatarPicker");
+  grid.innerHTML = "";
+  AVATARS.forEach((emoji) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "avatar-opt" + (emoji === state.selectedAvatar ? " selected" : "");
+    btn.textContent = emoji;
+    btn.setAttribute("role", "radio");
+    btn.setAttribute("aria-checked", String(emoji === state.selectedAvatar));
+    btn.addEventListener("click", () => {
+      state.selectedAvatar = emoji;
+      grid.querySelectorAll(".avatar-opt").forEach((b) => {
+        const sel = b.textContent === emoji;
+        b.classList.toggle("selected", sel);
+        b.setAttribute("aria-checked", String(sel));
+      });
+    });
+    grid.append(btn);
+  });
+}
+
+async function enterStudentMode({ classData, student, mode }) {
+  state.role = "student";
+  state.classData = classData;
+  state.me = student;
+  state.transportMode = mode;
+  state.lastTurnWinnerKey = null;
+
+  // Classroom Audio Rule: BGM strictly muted on Student devices!
+  audioEngine.setRole("student");
+  showDemoBannerIfNeeded(mode, syncEngine.fallbackReason);
+  updateSyncBadges(mode);
+
+  $("stuAvatar").textContent = student.avatar || "🦊";
+  $("stuBigAvatar").textContent = student.avatar || "🦊";
+  $("stuName").textContent = student.display_name;
+  $("stuCode").textContent = classData.code;
+  $("stuPickedNotice").classList.toggle("hidden", !student.is_picked);
+  $("studentNoticeOverlay").classList.add("hidden");
+  $("studentTurnOverlay").classList.add("hidden");
+
+  applyStudentClassState(classData.current_state || {}, classData.active_game);
+
+  // STRICT ASYMMETRIC SUBSCRIPTION:
+  // Student ONLY listens to coarse Broadcast events on `room:CODE` (ZERO postgres_changes, ZERO Presence!)
+  state.roomSub?.unsubscribe();
+  state.roomSub = syncEngine.subscribeRoom(classData.code, classData.id, {
+    role: "student",
+    onBroadcast: (type, data) => {
+      if (type === "player_kicked" && data.client_id === state.me?.client_id) {
+        showStudentNotice("🚫", "Removed from Class", "You were removed from this room by the teacher.");
+      } else if (type === "class_ended") {
+        showStudentNotice("👋", "Class Ended", "Your teacher has ended this class session. Great job today!");
+      } else if (type === "pool_reset") {
+        if (state.me) state.me.is_picked = false;
+        $("stuPickedNotice").classList.add("hidden");
+        $("stuHeadline").textContent = "Pool Reset!";
+        $("stuStatusText").textContent = data.statusText || "Everyone is back in the game!";
+      } else if (type === "round_started" || type === "game_switched") {
+        if (data.activeGame) {
+          $("stuGameChip").textContent = GAME_LABELS[data.activeGame] || "🎯 Classroom Game";
+        }
+        $("stuHeadline").textContent = type === "game_switched" ? "You're in!" : "Round Underway!";
+        $("stuStatusText").textContent = data.statusText || "Watch the main screen...";
+      } else if (type === "winner_picked" || type === "question_revealed" || type === "round_reset") {
+        if (type === "round_reset" && data.pickedClientId && data.pickedClientId === state.me?.client_id) {
+          state.me.is_picked = true;
+          $("stuPickedNotice").classList.remove("hidden");
+        }
+        applyStudentClassState(data || {}, data?.activeGame || state.classData?.active_game);
+      }
+    },
+    onConnectionStatus: (st) => updateSyncBadges(state.transportMode, st),
+  });
+
+  showScreen("student");
+}
+
+function applyStudentClassState(cs, activeGame) {
+  const gameKey = cs?.activeGame || activeGame || "dart-wheel";
+  $("stuGameChip").textContent = GAME_LABELS[gameKey] || "🎯 Dart Wheel";
+
+  const winner = cs?.winner;
+  const isMe = Boolean(winner && state.me && winner.client_id === state.me.client_id);
+
+  if (!winner || cs?.phase === "ready") {
+    clearInterval(state.studentTimerId);
+    $("studentTurnOverlay").classList.add("hidden");
+    $("stuConfetti").innerHTML = "";
+    state.lastTurnWinnerKey = null;
+    $("stuHeadline").textContent = "You're in!";
+    $("stuStatusText").textContent = cs?.statusText || "Watch the main screen...";
+    return;
+  }
+
+  if (!isMe) {
+    clearInterval(state.studentTimerId);
+    $("studentTurnOverlay").classList.add("hidden");
+    $("stuHeadline").textContent = `${winner.avatar || "🎉"} ${winner.display_name} was picked!`;
+    $("stuStatusText").textContent = cs?.statusText || "Watch the main screen for their question!";
+    return;
+  }
+
+  const overlay = $("studentTurnOverlay");
+  const turnKey = `${winner.client_id}_${cs.phase}_${cs.question?.id || "none"}`;
+  const firstTimeTrigger = overlay.classList.contains("hidden");
+
+  $("stuTurnAvatar").textContent = state.me.avatar || "🦊";
+  $("stuTurnName").textContent = state.me.display_name;
+  $("stuCardsStage").classList.add("hidden");
+  $("stuQuestionStage").classList.add("hidden");
+  $("stuNameOnlyStage").classList.add("hidden");
+
+  if (cs.phase === "choosing_card") {
+    $("stuCardsStage").classList.remove("hidden");
+    const count = Number(cs.cardCount || 3);
+    document.querySelectorAll(".stu-num-card").forEach((b, i) => {
+      b.classList.toggle("hidden", i >= count);
+      b.disabled = false;
+      b.classList.remove("chosen", "dim");
+    });
+  } else if (cs.phase === "question_revealed" && cs.question) {
+    $("stuQuestionStage").classList.remove("hidden");
+    $("stuQCategory").textContent = cs.question.category || "Question";
+    $("stuQText").textContent = cs.question.text || "";
+    startStudentTimer(Number(cs.timerSeconds || 0), cs.timerStartedAt);
+  } else {
+    $("stuNameOnlyStage").classList.remove("hidden");
+  }
+
+  overlay.classList.remove("hidden");
+
+  if (firstTimeTrigger || state.lastTurnWinnerKey !== turnKey) {
+    state.lastTurnWinnerKey = turnKey;
+    if (firstTimeTrigger) {
+      launchConfetti($("stuConfetti"), 65);
+      audioEngine.studentTurnChime();
+      if (navigator.vibrate) {
+        try { navigator.vibrate([120, 60, 200]); } catch {}
+      }
+    }
+  }
+}
+
+function startStudentTimer(seconds, startedAt) {
+  clearInterval(state.studentTimerId);
+  const wrap = $("stuTimerWrap");
+  if (!seconds || seconds <= 0) {
+    wrap.classList.add("hidden");
+    return;
+  }
+  wrap.classList.remove("hidden");
+  const elapsed = startedAt ? Math.floor((Date.now() - startedAt) / 1000) : 0;
+  let left = Math.max(0, seconds - elapsed);
+  const paint = () => {
+    $("stuTimerFill").style.width = `${Math.max(0, (left / seconds) * 100)}%`;
+    $("stuTimerText").textContent = left > 0 ? `${left}s` : "⏰ Time's up!";
+  };
+  paint();
+  if (left <= 0) return;
+  state.studentTimerId = setInterval(() => {
+    left--;
+    paint();
+    if (left <= 0) clearInterval(state.studentTimerId);
+  }, 1000);
+}
+
+function showStudentNotice(icon, title, msg) {
+  clearInterval(state.studentTimerId);
+  $("studentTurnOverlay").classList.add("hidden");
+  $("stuNoticeIcon").textContent = icon;
+  $("stuNoticeTitle").textContent = title;
+  $("stuNoticeMsg").textContent = msg;
+  $("studentNoticeOverlay").classList.remove("hidden");
+  state.roomSub?.unsubscribe();
+  state.roomSub = null;
+  syncEngine.clearStudentSession();
+}
+
+// =========================================================================
+// EVENT WIRING
+// =========================================================================
+function bindEvents() {
+  $("demoBannerClose").addEventListener("click", () => $("demoBanner").classList.add("hidden"));
+
+  $("hostClassBtn").addEventListener("click", async () => {
+    audioEngine.unlock();
+    const btn = $("hostClassBtn");
+    btn.disabled = true;
+    btn.textContent = "Creating live room...";
+    try {
+      const created = await syncEngine.createClass({
+        activeGame: state.activeGameId,
+        initialState: { phase: "ready", statusText: "Watch the main screen..." },
+      });
+      await enterHostMode({
+        classData: created.classData,
+        hostToken: created.hostToken,
+        students: [],
+        mode: created.mode,
+      });
+    } catch (err) {
+      showToast(err.message || "Could not create class.");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Host a Class →";
     }
   });
 
-  try {
-    const { data } = await supabase.auth.getSession();
-    if (data?.session?.user?.email) {
-      signIn(data.session.user.email.toLowerCase());
+  $("goJoinBtn").addEventListener("click", () => {
+    $("joinError").textContent = "";
+    showScreen("join");
+    ($("joinCodeInput").value.length === 6 ? $("joinNameInput") : $("joinCodeInput")).focus();
+  });
+
+  $("joinBackBtn").addEventListener("click", () => showScreen("landing"));
+
+  $("joinCodeInput").addEventListener("input", (e) => {
+    e.target.value = cleanClassCode(e.target.value);
+  });
+
+  $("joinForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    audioEngine.unlock();
+    const code = cleanClassCode($("joinCodeInput").value);
+    const name = $("joinNameInput").value.trim();
+    $("joinError").textContent = "";
+    const submitBtn = $("joinSubmitBtn");
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Joining...";
+    try {
+      const joined = await syncEngine.joinClass({
+        code,
+        displayName: name,
+        avatar: state.selectedAvatar,
+      });
+      await enterStudentMode(joined);
+    } catch (err) {
+      $("joinError").textContent = err.message || "Could not join class.";
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Join Class! 🎉";
+    }
+  });
+
+  $("stuLeaveBtn").addEventListener("click", async () => {
+    if (state.classData && state.me) {
+      await syncEngine.studentLeaveClass({
+        classId: state.classData.id,
+        code: state.classData.code,
+        clientId: state.me.client_id,
+      });
+    }
+    state.roomSub?.unsubscribe();
+    state.roomSub = null;
+    state.role = "landing";
+    audioEngine.setRole("landing");
+    showScreen("landing");
+  });
+
+  $("stuNoticeOkBtn").addEventListener("click", () => {
+    $("studentNoticeOverlay").classList.add("hidden");
+    state.role = "landing";
+    audioEngine.setRole("landing");
+    showScreen("landing");
+  });
+
+  document.querySelectorAll(".stu-num-card").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.stuCard);
+      document.querySelectorAll(".stu-num-card").forEach((b, i) => {
+        b.disabled = true;
+        b.classList.toggle("chosen", i === idx);
+        b.classList.toggle("dim", i !== idx);
+      });
+      state.roomSub?.broadcast("card_picked", {
+        client_id: state.me?.client_id,
+        cardIndex: idx,
+      });
+    });
+  });
+
+  const copyCode = () => {
+    if (state.classData?.code) copyText(state.classData.code, `Copied code: ${state.classData.code}`);
+  };
+  const copyLink = () => {
+    if (state.classData?.code) copyText(buildJoinUrl(state.classData.code), "Copied student join link!");
+  };
+
+  $("copyCodeTopBtn").addEventListener("click", copyCode);
+  $("copyCodeBtn").addEventListener("click", copyCode);
+  $("copyLinkTopBtn").addEventListener("click", copyLink);
+  $("copyLinkBtn").addEventListener("click", copyLink);
+  $("qrModalCopyLinkBtn").addEventListener("click", copyLink);
+
+  const openQr = () => $("qrModal").classList.remove("hidden");
+  $("openQrTopBtn").addEventListener("click", openQr);
+  $("qrThumbBtn").addEventListener("click", openQr);
+  $("qrModalCloseBtn").addEventListener("click", () => $("qrModal").classList.add("hidden"));
+
+  $("endClassBtn").addEventListener("click", handleEndClass);
+
+  // Fast roster search / filter
+  $("rosterSearchInput").addEventListener("input", (e) => {
+    state.rosterFilter = e.target.value;
+    renderStudentWall();
+  });
+
+  document.querySelectorAll(".game-tab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      const nextGame = tab.dataset.game;
+      if (nextGame === state.activeGameId) return;
+      audioEngine.unlock();
+      mountGame(nextGame, true);
+    });
+  });
+
+  $("revealModeSelect").addEventListener("change", (e) => {
+    state.revealMode = e.target.value;
+    saveHostPrefs();
+  });
+
+  $("timerSelect").addEventListener("change", (e) => {
+    state.timerSeconds = Number(e.target.value) || 0;
+    saveHostPrefs();
+  });
+
+  $("lockRoomBtn").addEventListener("click", toggleRoomLock);
+  $("resetPoolBtn").addEventListener("click", handleResetPickedPool);
+  $("removeAfterPickToggle").addEventListener("change", (e) => {
+    state.removeAfterPick = e.target.checked;
+    saveHostPrefs();
+  });
+
+  $("manualAddBtn").addEventListener("click", async () => {
+    const raw = $("manualNamesInput").value;
+    const names = raw
+      .split(/[\n,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!names.length) {
+      showToast("Type or paste at least one name first.");
       return;
     }
-  } catch (e) {}
+    if (!state.classData || !state.hostToken) return;
+    try {
+      const added = await syncEngine.hostAddStudents({
+        classId: state.classData.id,
+        code: state.classData.code,
+        hostToken: state.hostToken,
+        names,
+      });
+      $("manualNamesInput").value = "";
+      const existingIds = new Set(state.students.map((s) => s.id));
+      for (const s of added) {
+        if (!existingIds.has(s.id)) state.students.push(s);
+      }
+      audioEngine.lobbyJoin();
+      renderStudentWall();
+      syncRosterToActiveGame();
+      showToast(`Added ${names.length} student${names.length === 1 ? "" : "s"} to live roster!`);
+    } catch (err) {
+      showToast(err.message || "Could not add names.");
+    }
+  });
 
-  let saved = null;
-  try { saved = localStorage.getItem(KEY_USER); } catch (e) {}
-  if (saved === "guest") signIn("guest");
-})();
+  // Built-in QA Stress-Test Controls
+  $("sim60BotsBtn").addEventListener("click", () => {
+    audioEngine.unlock();
+    simulate60Students();
+    $("settingsModal").classList.add("hidden");
+  });
+  $("clearBotsBtn").addEventListener("click", () => {
+    clearTestBots();
+    $("settingsModal").classList.add("hidden");
+  });
+
+  document.querySelectorAll(".host-num-card").forEach((btn) => {
+    btn.addEventListener("click", () => handleHostCardPick(Number(btn.dataset.hostCard)));
+  });
+
+  $("toggleAnswerBtn").addEventListener("click", () => {
+    const box = $("hostAnswerBox");
+    const isHidden = box.classList.toggle("hidden");
+    $("toggleAnswerBtn").textContent = isHidden ? "👁 Reveal Answer" : "🙈 Hide Answer";
+  });
+
+  $("revealShuffleBtn").addEventListener("click", () => {
+    questionBank.resetUsedPool();
+    saveHostUsedQuestions();
+    updateDeckCounters();
+    $("revealDeckEmptyStage").classList.add("hidden");
+    showToast("🔀 Question deck shuffled & reset!");
+    if (state.currentWinner) handleWinnerSelected(state.currentWinner);
+  });
+
+  $("nextRoundBtn").addEventListener("click", handleNextRound);
+
+  // Question Bank Manager Modal
+  $("openQuestionsBtn").addEventListener("click", () => {
+    refreshQuestionManagerUI();
+    switchQmTab("browse");
+    $("questionModal").classList.remove("hidden");
+  });
+  $("qmCloseBtn").addEventListener("click", () => {
+    resetSingleQuestionForm();
+    $("questionModal").classList.add("hidden");
+  });
+
+  document.querySelectorAll(".qm-tab").forEach((tab) => {
+    tab.addEventListener("click", () => switchQmTab(tab.dataset.qmTab));
+  });
+
+  $("qmActiveDeck").addEventListener("change", (e) => {
+    questionBank.setActiveDeck(e.target.value);
+    updateDeckCounters();
+    showToast("Active deck updated!");
+  });
+
+  $("qmShuffleResetBtn").addEventListener("click", () => {
+    questionBank.resetUsedPool();
+    saveHostUsedQuestions();
+    refreshQuestionManagerUI();
+    showToast("🔀 Deck shuffled! All questions are fresh again.");
+  });
+
+  $("qmSearchInput").addEventListener("input", renderQuestionList);
+  $("qmFilterCategory").addEventListener("change", renderQuestionList);
+
+  $("qmAddForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const editId = $("qmEditId").value;
+    const text = $("qmText").value.trim();
+    const category = $("qmCategory").value.trim() || "My Custom Questions";
+    const answer = $("qmAnswer").value.trim();
+    if (!text) return;
+
+    if (editId) {
+      questionBank.updateQuestion(editId, { text, category, answer });
+      showToast("Question updated!");
+    } else {
+      questionBank.addQuestion({ text, category, answer });
+      showToast("Question added to bank!");
+    }
+    resetSingleQuestionForm();
+    refreshQuestionManagerUI();
+    switchQmTab("browse");
+  });
+
+  $("qmCancelEditBtn").addEventListener("click", () => {
+    resetSingleQuestionForm();
+    switchQmTab("browse");
+  });
+
+  $("qmBulkImportBtn").addEventListener("click", () => {
+    const raw = $("qmBulkInput").value;
+    const cat = $("qmBulkCategory").value.trim() || "My Custom Questions";
+    const added = questionBank.bulkImport(raw, cat);
+    if (!added.length) {
+      showToast("Paste at least one question (one per line).");
+      return;
+    }
+    $("qmBulkInput").value = "";
+    refreshQuestionManagerUI();
+    switchQmTab("browse");
+    showToast(`📋 Imported ${added.length} question${added.length === 1 ? "" : "s"}!`);
+  });
+
+  $("qmExportJsonBtn").addEventListener("click", () => {
+    const json = questionBank.exportJSON();
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "pop-picker-questions.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("Exported questions JSON!");
+  });
+
+  $("qmImportJsonInput").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const count = questionBank.importJSON(text);
+      refreshQuestionManagerUI();
+      showToast(`Imported ${count} new question${count === 1 ? "" : "s"}!`);
+    } catch (err) {
+      showToast(err.message || "Invalid JSON file.");
+    } finally {
+      e.target.value = "";
+    }
+  });
+
+  $("qmRestoreStartersBtn").addEventListener("click", () => {
+    questionBank.restoreStarterDecks();
+    refreshQuestionManagerUI();
+    showToast("Restored built-in starter decks!");
+  });
+
+  // Audio Controls
+  const syncSoundIcons = () => {
+    $("soundToggleBtn").textContent = audioEngine.soundOn ? "🔊" : "🔇";
+    $("soundToggleBtn").setAttribute("aria-pressed", String(audioEngine.soundOn));
+    $("muteAllBtn").textContent = audioEngine.soundOn ? "Mute All Sounds" : "Unmute All Sounds";
+  };
+
+  $("musicVol").value = String(Math.round(audioEngine.vol.music * 100));
+  $("sfxVol").value = String(Math.round(audioEngine.vol.sfx * 100));
+  syncSoundIcons();
+
+  $("soundToggleBtn").addEventListener("click", () => {
+    audioEngine.setSoundOn(!audioEngine.soundOn);
+    syncSoundIcons();
+  });
+  $("muteAllBtn").addEventListener("click", () => {
+    audioEngine.setSoundOn(!audioEngine.soundOn);
+    syncSoundIcons();
+  });
+  $("musicVol").addEventListener("input", (e) => {
+    audioEngine.setMusicVolume(Number(e.target.value) / 100);
+  });
+  $("sfxVol").addEventListener("input", (e) => {
+    audioEngine.setSfxVolume(Number(e.target.value) / 100);
+  });
+  $("sfxVol").addEventListener("change", () => audioEngine.lobbyJoin());
+
+  $("settingsOpenBtn").addEventListener("click", () => $("settingsModal").classList.remove("hidden"));
+  $("settingsCloseBtn").addEventListener("click", () => $("settingsModal").classList.add("hidden"));
+
+  ["questionModal", "qrModal", "settingsModal"].forEach((id) => {
+    $(id).addEventListener("click", (e) => {
+      if (e.target === $(id)) $(id).classList.add("hidden");
+    });
+  });
+
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (btn && !btn.classList.contains("balloon") && state.role !== "student") {
+      audioEngine.click();
+    }
+  });
+}
+
+// =========================================================================
+// BOOTSTRAP
+// =========================================================================
+async function init() {
+  loadHostPrefs();
+  initAvatarPicker();
+  bindEvents();
+  updateDeckCounters();
+
+  const transport = await syncEngine.init();
+  state.transportMode = transport.mode;
+  showDemoBannerIfNeeded(transport.mode, transport.fallbackReason);
+
+  const params = new URLSearchParams(window.location.search);
+  const urlCode = cleanClassCode(params.get("code") || "");
+  if (urlCode.length === 6) {
+    const savedStu = syncEngine.loadStudentSession();
+    if (savedStu && savedStu.code === urlCode) {
+      const restored = await syncEngine.restoreStudentSession();
+      if (restored) {
+        await enterStudentMode(restored);
+        return;
+      }
+    }
+    $("joinCodeInput").value = urlCode;
+    showScreen("join");
+    $("joinNameInput").focus();
+    return;
+  }
+
+  const restoredHost = await syncEngine.restoreHostSession();
+  if (restoredHost) {
+    await enterHostMode(restoredHost);
+    showToast(`Restored live room ${restoredHost.classData.code}`);
+    return;
+  }
+
+  const restoredStudent = await syncEngine.restoreStudentSession();
+  if (restoredStudent) {
+    await enterStudentMode(restoredStudent);
+    return;
+  }
+
+  showScreen("landing");
+}
+
+init();
